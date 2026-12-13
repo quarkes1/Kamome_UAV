@@ -1,0 +1,14 @@
+[Unit]
+Description=K230 down-facing USB camera
+After=local-fs.target
+
+[Service]
+User=@UAV_USER@
+ExecStart=/usr/bin/python3 -u @UAV_ROOT@/config/k230-camera/receiver.py
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=20
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# Local working files
+/TRASH/
+/temp/
+/.venv*/
+/downloads/
+/third_party/
+/ros_ws/
+/config/mid360.json
+/config/local.env
+/config/nxtpx4-v2-no-sd/*.px4
+/livoxviewer2/Viewer2_2.6.2_Linux/*
+!/livoxviewer2/Viewer2_2.6.2_Linux/JetsonPreview.sh
+__pycache__/

@@ -1,0 +1,89 @@
+--- a/src/drivers/pwm_out/PWMOut.cpp
++++ b/src/drivers/pwm_out/PWMOut.cpp
+@@ -41,6 +41,15 @@
+ 	_pwm_mask = ((1u << DIRECT_PWM_OUTPUT_CHANNELS) - 1);
+ 	_mixing_output.setMaxNumOutputs(DIRECT_PWM_OUTPUT_CHANNELS);
+ 
++	int32_t hitl = 0;
++	param_get(param_find("SYS_HITL"), &hitl);
++	_bench_hil = hitl == 1;
++	if (_bench_hil) {
++		// The USB test arms only MAIN 5 through 8 and starts with zero throttle.
++		_pwm_mask &= 0xf0;
++		PX4_INFO("EX2 PWM bench guard active");
++	}
++
+ 	// Getting initial parameter values
+ 	update_params();
+ }
+@@ -125,9 +134,34 @@
+ 	return true;
+ }
+ 
++bool PWMOut::benchAllowsOutput()
++{
++	actuator_armed_s arm{};
++	sensor_gyro_s gyro{};
++	if (_bench_finished || !_bench_arm_sub.copy(&arm) || !arm.armed
++	    || arm.kill || arm.lockdown || arm.termination) {
++		_bench_finished |= _bench_armed_at != 0;
++		return false;
++	}
++
++	if (_bench_armed_at == 0) {
++		_bench_armed_at = hrt_absolute_time();
++	}
++
++	if (!_bench_gyro_sub.copy(&gyro) || gyro.timestamp == 0
++	    || hrt_elapsed_time(&gyro.timestamp) > 300_ms
++	    || hrt_elapsed_time(&_bench_armed_at) > 25_s) {
++		_bench_finished = true;
++		PX4_WARN("EX2 PWM stopped by bench watchdog");
++	}
++	return !_bench_finished;
++}
++
+ bool PWMOut::updateOutputs(uint16_t outputs[MAX_ACTUATORS],
+ 			   unsigned num_outputs, unsigned num_control_groups_updated)
+ {
++	const bool bench_enabled = _bench_hil && benchAllowsOutput();
++
+ 	/* output to the servos */
+ 	if (_pwm_initialized) {
+ 		for (size_t i = 0; i < num_outputs; i++) {
+@@ -137,6 +171,9 @@
+ 			}
+ 
+ 			if (_pwm_mask & (1 << i)) {
++				if (_bench_hil) {
++					outputs[i] = bench_enabled ? math::constrain<uint16_t>(outputs[i], 1000, 1300) : 1000;
++				}
+ 				up_pwm_servo_set(i, outputs[i]);
+ 			}
+ 		}
+--- a/src/drivers/pwm_out/PWMOut.hpp
++++ b/src/drivers/pwm_out/PWMOut.hpp
+@@ -50,6 +50,8 @@
+ #include <px4_platform_common/module.h>
+ #include <uORB/Subscription.hpp>
+ #include <uORB/topics/parameter_update.h>
++#include <uORB/topics/actuator_armed.h>
++#include <uORB/topics/sensor_gyro.h>
+ 
+ using namespace time_literals;
+ 
+@@ -82,6 +84,14 @@
+ 
+ 	MixingOutput _mixing_output{PARAM_PREFIX, DIRECT_PWM_OUTPUT_CHANNELS, *this, MixingOutput::SchedulingPolicy::Auto, true};
+ 
++	// EX2 bench output is started explicitly over USB while disarmed.
++	bool benchAllowsOutput();
++	bool _bench_hil{false};
++	bool _bench_finished{false};
++	hrt_abstime _bench_armed_at{0};
++	uORB::Subscription _bench_arm_sub{ORB_ID(actuator_armed)};
++	uORB::Subscription _bench_gyro_sub{ORB_ID(sensor_gyro)};
++
+ 	int _timer_rates[MAX_IO_TIMERS] {};
+ 
+ 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
