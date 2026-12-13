@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+uav=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+if [[ -f "$uav/config/local.env" ]]; then
+    source "$uav/config/local.env"
+fi
 exec python3 - "$@" <<'PYTHON'
 import argparse
 import json

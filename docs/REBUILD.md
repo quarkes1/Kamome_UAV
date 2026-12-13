@@ -38,7 +38,7 @@ source ros_ws/install/setup.bash
 ros2 interface show livox_ros_driver2/msg/CustomMsg
 ```
 
-安装后用新登录会话确认 `dialout`。开发机接 Jetson 的 USB 设备口，飞控及相机接 Jetson 的 USB 主机口。开发机使用自行生成的 SSH 密钥，把**公钥**安装到 Jetson，并在开发机的本地环境中设置 `JETSON_HOST` 与可选的 `JETSON_SSH_KEY`。前者填实际的 `用户名@USB网口IPv4`，后者填该会话使用的私钥路径。随后用 `ssh "$JETSON_HOST"` 或带对应 `-i` 的命令验收。可把两项导出命令保存在被忽略的 `config/local.env`，实验前执行 `source config/local.env`。
+安装后用新登录会话确认 `dialout`。开发机接 Jetson 的 USB 设备口，飞控及相机接 Jetson 的 USB 主机口。开发机使用自行生成的 SSH 密钥，把**公钥**安装到 Jetson，并在开发机的本地环境中设置 `JETSON_HOST` 与可选的 `JETSON_SSH_KEY`。前者填实际的 `用户名@USB网口IPv4`，后者填该会话使用的私钥路径。随后用 `ssh "$JETSON_HOST"` 或带对应 `-i` 的命令验收。两项 `export` 命令可保存在被忽略的 `config/local.env`，实验和点云预览入口会自动读取。
 
 ### 传感器
 

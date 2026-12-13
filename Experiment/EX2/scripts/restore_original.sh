@@ -4,6 +4,9 @@ set -euo pipefail
 ex1=$(cd -- "$(dirname -- "$0")/.." && pwd)
 backup_dir=$ex1/logs/preflight
 cd "$ex1/../.."
+if [[ -f config/local.env ]]; then
+    source config/local.env
+fi
 sha256sum --check "$backup_dir/original-flash.sha256"
 expected=$(cut -d ' ' -f 1 "$backup_dir/original-flash.sha256")
 dfu_serial=$(sed -n 's/.*alt=0,.*serial="\([^"]*\)".*/\1/p' "$backup_dir/dfu-layout.log")
