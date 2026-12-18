@@ -1,0 +1,147 @@
+diff --git a/src/lib/battery/battery.cpp b/src/lib/battery/battery.cpp
+index 844f24d..bbe90f2 100644
+--- a/src/lib/battery/battery.cpp
++++ b/src/lib/battery/battery.cpp
+@@ -93,6 +93,11 @@ Battery::Battery(int index, ModuleParams *parent, const int sample_interval_us,
+ 
+ 	_param_handles.bat_avrg_current = param_find("BAT_AVRG_CURRENT");
+ 
++	if (_index == 1) {
++		_pack_warn_param = param_find("BAT1_V_WARN");
++		_pack_land_param = param_find("BAT1_V_LAND");
++	}
++
+ 	updateParams();
+ }
+ 
+@@ -141,8 +146,13 @@ void Battery::updateBatteryStatus(const hrt_abstime &timestamp)
+ 
+ 	computeScale();
+ 
++	const uint8_t pack_warning = determinePackVoltageWarning(timestamp);
++
+ 	if (_connected && _battery_initialized) {
+-		_warning = determineWarning(_state_of_charge);
++		_warning = math::max(determineWarning(_state_of_charge), pack_warning);
++
++	} else {
++		_warning = battery_status_s::WARNING_NONE;
+ 	}
+ }
+ 
+@@ -304,6 +314,43 @@ void Battery::estimateStateOfCharge()
+ 	}
+ }
+ 
++uint8_t Battery::determinePackVoltageWarning(const hrt_abstime timestamp)
++{
++	if (!_battery_initialized || !PX4_ISFINITE(_voltage_v)) {
++		_pack_warn_since = 0;
++		_pack_land_since = 0;
++		return battery_status_s::WARNING_NONE;
++	}
++
++	if (_pack_warn_v > 0.f && _voltage_v <= _pack_warn_v) {
++		if (_pack_warn_since == 0) {
++			_pack_warn_since = timestamp;
++		}
++
++	} else {
++		_pack_warn_since = 0;
++	}
++
++	if (_pack_land_v > 0.f && _voltage_v <= _pack_land_v) {
++		if (_pack_land_since == 0) {
++			_pack_land_since = timestamp;
++		}
++
++	} else {
++		_pack_land_since = 0;
++	}
++
++	if (_pack_land_since != 0 && timestamp - _pack_land_since >= 1_s) {
++		return battery_status_s::WARNING_CRITICAL;
++	}
++
++	if (_pack_warn_since != 0 && timestamp - _pack_warn_since >= 2_s) {
++		return battery_status_s::WARNING_LOW;
++	}
++
++	return battery_status_s::WARNING_NONE;
++}
++
+ uint8_t Battery::determineWarning(float state_of_charge)
+ {
+ 	if (state_of_charge < _params.emergen_thr) {
+@@ -408,6 +455,14 @@ void Battery::updateParams()
+ 	param_get(_param_handles.emergen_thr, &_params.emergen_thr);
+ 	param_get(_param_handles.bat_avrg_current, &_params.bat_avrg_current);
+ 
++	if (_pack_warn_param != PARAM_INVALID) {
++		param_get(_pack_warn_param, &_pack_warn_v);
++	}
++
++	if (_pack_land_param != PARAM_INVALID) {
++		param_get(_pack_land_param, &_pack_land_v);
++	}
++
+ 	float capacity{0.f};
+ 	param_get(_param_handles.capacity, &capacity);
+ 	setCapacityMah(capacity);
+diff --git a/src/lib/battery/battery.h b/src/lib/battery/battery.h
+index 66dd73b..e0b91a7 100644
+--- a/src/lib/battery/battery.h
++++ b/src/lib/battery/battery.h
+@@ -167,6 +167,7 @@ protected:
+ 	void updateParams() override;
+ 
+ private:
++	uint8_t determinePackVoltageWarning(const hrt_abstime timestamp);
+ 	float calculateStateOfChargeVoltageBased(const float voltage_v, const float current_a);
+ 	void estimateStateOfCharge();
+ 	uint16_t determineFaults();
+@@ -176,6 +177,13 @@ private:
+ 	uORB::SubscriptionData<flight_phase_estimation_s> _flight_phase_estimation_sub{ORB_ID(flight_phase_estimation)};
+ 	uORB::PublicationMulti<battery_status_s> _battery_status_pub{ORB_ID(battery_status)};
+ 
++	param_t _pack_warn_param{PARAM_INVALID};
++	param_t _pack_land_param{PARAM_INVALID};
++	float _pack_warn_v{0.f};
++	float _pack_land_v{0.f};
++	hrt_abstime _pack_warn_since{0};
++	hrt_abstime _pack_land_since{0};
++
+ 	bool _external_state_of_charge{false}; ///< inticates that the soc is injected and not updated by this library
+ 
+ 	bool _connected{false};
+diff --git a/src/lib/battery/module.yaml b/src/lib/battery/module.yaml
+index b20900f..306410d 100644
+--- a/src/lib/battery/module.yaml
++++ b/src/lib/battery/module.yaml
+@@ -5,6 +5,26 @@ module_name: battery
+ parameters:
+     - group: Battery Calibration
+       definitions:
++        BAT1_V_WARN:
++            description:
++                short: Battery 1 low-voltage warning
++                long: Pack-terminal voltage below which a warning is raised after two seconds. Zero disables this voltage threshold.
++            type: float
++            unit: V
++            min: 0
++            max: 70
++            decimal: 2
++            default: 0
++        BAT1_V_LAND:
++            description:
++                short: Battery 1 critical pack voltage
++                long: Pack-terminal voltage below which critical battery status is raised after one second. Zero disables this voltage threshold.
++            type: float
++            unit: V
++            min: 0
++            max: 70
++            decimal: 2
++            default: 0
+         BAT${i}_V_EMPTY:
+             description:
+                 short: Empty cell voltage

@@ -1,15 +1,51 @@
-# 硬件连接与验证
+# KAMOME 硬件连接与验证
+
+[项目首页](../README.md) · [打印件](../3D/README.md) · [安全与联锁](SAFETY.md)
+
+## 本次装配（2026-12-18）
+
+**MID-360 已机械安装，电源与以太网尚未接通。** Jetson 与 NxtPX4 V2 已通过 USB 双向通信检查。下文区分本机现状、拟接线与历史台架试验。
+
+| 位置 | 装配方式 |
+|---|---|
+| 上方 | 雷达转接板固定 MID-360，支柱留出 Jetson 散热和接线空间 |
+| 顶板 | 自制打印件沿用中板布局。Jetson 由托板凹槽和扩展架固定，NxtPX4 V2 通过四个六角铜柱下挂。VL53L1X 复用其中两个孔位向下安装 |
+| 中板 | 原厂扩展架基座承载电池。云台相机固定板与 L 型转接件固定下视 K230 |
+| 底板 | 原厂中心配电板连接四组 DJI 620D 与 3510 |
+
+## 机载供电与数据连接
+
+```mermaid
+flowchart LR
+    B["6S LiPo"] -->|XT60| P["底板配电"]
+    P --> E["620D × 4 → 3510 × 4"]
+    P -->|XT30| U["Buck 19 V"]
+    U --> J["Jetson Orin Nano"]
+    P -->|XT30 · VBAT/G| F["NxtPX4 V2"]
+    F -->|5 V 外设电源| S["ELRS / ToF"]
+    F -->|PWM 与信号地| E
+    J <-->|USB| F
+    J <-->|USB| K["K230"]
+    P -.->|XT30 待接| L["MID-360"]
+    L -.->|以太网待接| J
+    D["调试机"] <-->|USB 或 Wi-Fi| J
+```
+
+- 底板只有 XT60 和 XT30 两种电源接口。电池通过 XT60 给整机供电，Jetson 降压模块、飞控 VBAT 和雷达均从 XT30 分支取电。各支路载流能力待核实。接电前核对实物标识、极性、线径、保护和稳压输出。整机峰值及温升待测。
+- Jetson USB-A 分别连接飞控和相机的 USB-C，承担数据和供电。飞控 VUSB、VBAT 采用 OR-ing 供电，VBAT 同时用于测压。本机仅接 USB 时不能依靠飞控外设 5 V 供电。ELRS 走 UART1，测距走 I²C4，具体电平见下文。
+- 原厂电调使用 2.54 mm 四位线束，MX 表示对应电机的 PWM 输入。核对端子方向和共地后再连接，详见下方映射。雷达一分多线束的供电端和网口均待接入。
+
 
 ## Livox MID-360 与 Jetson Orin Nano
 
-- MID-360 通过网线直连 Jetson 的有线以太网口。Jetson 的 USB-C 数据口仍用于笔记本 SSH 调试。
+- 接线方案为 MID-360 通过网线直连 Jetson 的有线以太网口。Jetson 的 USB-C 数据口仍用于笔记本 SSH 调试。
 - Jetson 的雷达网口使用独立的静态 IPv4 网络配置。主机地址与雷达地址处于同一子网，雷达网口不提供默认路由。实际地址保存在板上的 NetworkManager 连接和本地驱动配置中。
 - 2026-11-29 台架检查确认以太网链路为 100 Mb/s 全双工。激活雷达网口配置后，Jetson 可访问雷达，同时 USB SSH 连接可用。
 
-## Yahboom K230 下视视觉模块候选
+## Yahboom K230 下视视觉模块
 
 - 2026-12-13 通过笔记本 USB 读到 `1209:abd1`，设备描述符为 `Kendryte CanMV`，与 CanMV K230 的调试接口一致。USB 标识由 CanMV 平台共用，Yahboom 载板和带屏版本仍需按实物丝印确认。[CanMV USB 识别说明](https://www.kendryte.com/k230_canmv/en/main/userguide/how_to_use_ide.html)
-- 同日将 K230 的 USB-C 直接接 Jetson 的 USB-A。Jetson 可通过 `cdc_acm` 读写该设备，CanMV 握手返回 `CanMV K230 YAHBOOM - 1G`。GC2093 工作在 1920×1080、60 FPS 采集模式，USB 彩色图像交付约 30 FPS。下视安装位置待按实物核对。[GC2093 传感器模式](https://www.kendryte.com/k230_canmv/en/main/api/mpp/k230_canmv_sensor_module_api_manual.html)
+- 同日将 K230 的 USB-C 直接接 Jetson 的 USB-A。Jetson 可通过 `cdc_acm` 读写该设备，CanMV 握手返回 `CanMV K230 YAHBOOM - 1G`。GC2093 工作在 1920×1080、60 FPS 采集模式，USB 彩色图像交付约 30 FPS。现已安装于中板，整机视场待核对。[GC2093 传感器模式](https://www.kendryte.com/k230_canmv/en/main/api/mpp/k230_canmv_sensor_module_api_manual.html)
 - Yahboom 该系列配 GC2093 两百万像素相机、K230 和 1 GB RAM。厂商给出的 AI 例程工作电流约为无屏版 0.6 A、带屏版 0.8 A，供电为 5 V。机载安装后的供电余量、视野和抗振表现待测。[Yahboom 产品资料](https://github.com/YahboomTechnology/K230-Vision-Module) · [供电说明](https://www.yahboom.net/study/K230/15198/)
 - 下视识别结果可走板上的 PH2.0 四针 UART。台架方案为 K230 从 Type-C 单独取 5 V，USB 转 TTL 插 Jetson USB-A，K230 的 TXD（IO9）接转接器 RXD，两端 GND 共地。仅收识别结果时，转接器 TXD 留空，K230 的 5 V 和转接器 VCC 也留空。若需要双向通信，核对两端逻辑电平后再将转接器 TXD 接 K230 的 RXD（IO10）。按板上丝印核对针脚，接线待实测。[厂商接线图](https://www.yahboom.net/study/K230/15099/#2-experimental-wiring) · [串口线束规格](https://www.yahboom.net/study/K230/14981/)
 
@@ -25,16 +61,22 @@
 ## DJI M100 对外接口
 
 - 保留 N1 时，机载计算机经 M100 的 OSDK UART 使用 DJI Open Protocol 与 N1 通信。DJI 文档标明电平为 3.3 V TTL，并有 M100 六针插头图和 Linux 主机的 USB 转 TTL 接线图。[DJI OSDK 硬件接线指南](https://developer.dji.com/onboard-sdk/documentation/development-workflow/hardware-setup.html)
-- 中心架的 GPS CAN、CAN1 与 UART 扩展口由 DJI 按外设用途说明。XT30 和 XT60 是供电口。OSDK 的针脚图只用于其注明的 UART 接口，620D 四位细线插头的定义仍需独立确认。[DJI M100 支持页](https://www.dji.com/matrice100)
+- 中心架的 GPS CAN、CAN1 与 UART 扩展口由 DJI 按外设用途说明。本机供电分配见上方装配记录。OSDK 的针脚图只用于其注明的 UART 接口，620D 四位细线插头的定义仍需独立确认。[DJI M100 支持页](https://www.dji.com/matrice100)
 
 ## 更换 N1 时的机臂天线
 
 - M100 中文用户手册《安装机臂》将机臂上的电机三相线、LED 线和天线线分别列出。四根机臂天线线接在 N1 背面的天线端口，服务于原厂无线链路，与 620D 的 PWM 输入及电机动力连接无关。手册图给出的 N1 天线接口排列为 M2、M4、M3、M1，按图中视角读取。
 - NxtPX4 V2 替代 N1 的方案中，原厂天线可以留在机臂上并固定线端，以便恢复原厂配置。原厂遥控、Lightbridge 图传和 N1 的 OSDK 链路随 N1 移除而停用。替换方案需单独验收遥控接收机、飞控供电与电调信号。保留 N1 做原厂基线测试时，按原编号恢复天线连接。[DJI M100 支持页](https://www.dji.com/support/product/matrice100) · [PX4 M100 改装案例](https://docs.px4.io/v1.12/en/frames_multicopter/matrice100)
 
+- 本机保留 M100 中心板配电及原厂动力，已通过四路电机映射检查。外部 PWM 电平待实测。原厂智能电池资料仅供参考，当前使用普通 6S LiPo。[PX4 M100 改装案例](https://docs.px4.io/v1.12/en/frames_multicopter/matrice100)
+
 - 改装边界。M100 中心板可作为保留原厂 620D 和 DJI 3510 动力组件时的配电与线束转接候选，NxtPX4 V2 负责电调控制。PX4/CMU 案例支持更换原厂飞控的可行性。本项目仍需验证中心板到 620D 的接口映射、外部飞控 PWM 电平，以及拆除 N1 后原厂智能电池的供电与遥测表现。新飞控需有独立合规的供电和遥控接收链路。[PX4 M100 改装案例](https://docs.px4.io/v1.12/en/frames_multicopter/matrice100) · [CMU 电机线束资料](https://mrsdprojects.ri.cmu.edu/2025teamb/documents/drawings-schematics-and-datasheets/)
 
 - 拆换时先关机、取下电池及螺旋桨，记录 N1 线束两端的位置与编号。若需打开中心架，参考 M100 手册印刷第 5–6 页；天线端口及约束扎带见印刷第 8 页。从已确认的接头外壳断开天线和其他线束，按实物辨认 N1 的安装固定点再整件取出。手册未标明 N1 模块安装螺丝和天线接头型号，遇到遮挡或阻力时需先检查底面与接头细节。本记录仅为拆换准备，尚未执行实物拆换。
+
+## 6S 动力电池及电压检测
+
+当前动力电池规格为 LiPo 6S、5400 mAh、60C，按普通 4.20 V/cell LiPo 配置，满电总压 25.2 V。飞控 ADC 测得的是组端总压。电池均衡端可作为单节电压核对手段。台架验证用可调稳压源供电，电调动力断开。当前电流输入在断开动力后曾显示约 17 A，暂将电流换算系数置零，避免将未校准读数用于库仑计量。零值仅代表当前未使用该电流通道。电压分压比仍沿用原校验值，待复核多点误差。[PX4 电池估算手册](https://docs.px4.io/v1.17/en/config/battery)
 
 ## PWM 电平与原厂电池供电核对
 
@@ -77,9 +119,25 @@
 
 随后排查用户报告的无卡固件电机不转。QGC 中四个电机的 552 条 `ACTUATOR_TEST` 请求均获飞控接受，MAIN 5–8 的 `SERVO_OUTPUT_RAW` 遥测从停转的 1000 µs 随测试变化，四路均在日志中达到 1900 µs。现场确认飞控引出的 PWM GND 没有与 620D 电调动力负极共地。接线时应让飞控 PWM GND 和电调 PWM 输入共用地参考，电机动力回流走原有电源线。2026-12-13 用户确认共地修正后电机测试通过。
 
+### SE 急停输入核对
+
+2026-12-18 拆桨并断开电调动力，QGC 记录到 SE（CH9）松开约 999 µs、按下约 2000 µs。一次长按的飞控时间戳从 902612 ms 到 907365 ms。对应 `RC9_MIN/TRIM/MAX=1000/1500/2000`、`RC9_REV=1`。更换遥控模型、调整通道反向或重新校准后须在无动力状态重新核对极性。SE 是遥控链路上的软件急停，不能代替电调动力断电开关。详见 [SE 急停和恢复条件](SOFTWARE.md#px4-地面解锁联锁与-se-急停)。
+
+2026-12-18 拆桨带电台架中，飞控曾持续解锁约 139 秒，MAIN 5–8 的遥测稳定在 1102/1102/1100/1100 µs，现场报告电机不转。该次没有触发未起飞自动上锁。重新解锁后，CH9 高位首帧至四路回到 1000 µs 的采样间隔为 2.025 秒。松开后仍锁定，第一次 SA 上升沿无输出变化，第二次解除锁定。之后在上锁状态断遥控，RC 帧间隔约 15 秒，进入 Offboard 后重连恢复 Altitude，全程保持四路 1000 µs。遥测不代表引脚实测波形或电机转速，后续单路起转结果见文末，操作者另确认运行时锁死。
+
 ## NxtPX4 V2 的 SWD 调试接口
 
 公开 PCB 的背面 J11 Debug 为六针接口。1 脚是 GND，5 脚 `SCLK` 接 STM32 的 PA14（SWCLK），6 脚 `SWDIO` 接 PA13。2 脚接板上 5 V，3、4 脚分别接 UART8 TX、RX。飞控通过自己的 USB 供电时，J11 的 2 脚留空。[公开 PCB](https://github.com/Peize-Liu/Nxt-FC-Hardware/blob/NxtDual/NxtFC-DUAL/NxtPX4.kicad_pcb) · [微空飞控手册](https://micoair.com/zh/docs/flight-controller/nxtpx4/nxtpx4v2-flight-controller-manual)
+
+## ExpressLRS 接收机接线方案
+
+项目无需 GPS，确定使用 NxtPX4 V2 的 `SelGPS1 / Uart1` 六针口连接 Novalink ELRS 接收机。按实物照片的方向，飞控插座从上往下是 `SDA`、`SCL`、`Rx`、`Tx`、`5V`、`G`。`SDA` 与 `SCL` 分别留空并绝缘。飞控 `Rx` 接接收机 `TX`，飞控 `Tx` 接接收机 `RX`，`5V` 和 `GND` 分别对应相接。使用 JST SH 1.0 mm 六针线，按飞控丝印核对端子方向。Jetson 继续通过 USB 连接飞控。
+
+上电前接好接收机天线，保持电调动力断开。公开 PCB 上，GPS1（J3）的 2 脚接 `System_5V`，USB VBUS 经 D5 向 `System_4V5` 供电，`System_5V` 则经 D7 同向接入 `System_4V5`。按该电路，单接 USB 不会给 J3 的外设 5 V 反向供电。2026-12-14 用户观察到 USB 供电时接收机不亮灯，改用飞控正常电源后接收机亮灯，焊盘电压尚未用万用表实测。PX4 参数见[软件文档](SOFTWARE.md#elrs-接收机与手动接管)。[微空飞控接口说明](https://micoair.com/en/docs/flight-controller/nxtpx4/nxtpx4v2-flight-controller-manual#interfaces-and-power) · [公开 PCB](https://github.com/Peize-Liu/Nxt-FC-Hardware/blob/NxtDual/NxtFC-DUAL/NxtPX4.kicad_pcb)
+
+## 下视 ToF 测距模块
+
+台架使用 GPS1/J3 的外部 I²C（I²C4）直连飞控。用现有六针 JST SH 1.0 mm 线束做分支，ELRS 保留 UART1 和原供电，ToF 的 SDA、SCL 分别接飞控同名脚，两者共地。模块原理图显示接口侧 SDA/SCL 各经 10 kΩ 上拉到 VIN，芯片侧上拉到板载稳压后的 VDD，中间由 MOSFET 转换。用户确认手册标注 VIN 支持 3.3–5 V，实测 VIN 对 GND 为 5 V 时 SDA、SCL 对 GND 约为 4.47 V。微空手册标明 GPS1 的 SCL/SDA 对应 PD12/PD13，ST 数据表将这两个 MCU 引脚列为 FT_fh（耐 5 V I/O，适用条件见数据表）。此前按 3.3 V 信号上限判断过于保守。已在现有 5 V 直连台架验证冷启动后手动加载 VL53L1X 驱动可以出数，尚未验证所有供电时序和长期运行。直连方案拟用独立稳压 3.3 V 接模块 VIN，保持共地，GPS1 的 5 V 继续供 ELRS。U1 型号未标注，先用限流电源单独上电，检查 VDD 是否满足实际芯片规格及 SDA/SCL 空闲电平，再接飞控。若另接其他 I²C 设备，应按整条总线上各设备的耐压选择上拉电压或电平转换。原理图中 XSHUT 和 GPIO1 均上拉到 VDD，可留空。模块垂直朝下，避免起落架、机架和相机进入视场。台架使用飞控正常外部供电，电调动力断开。[微空飞控手册](https://micoair.com/zh/docs/flight-controller/nxtpx4/nxtpx4v2-flight-controller-manual)
 
 ## EX1 台架连接
 
@@ -89,3 +147,18 @@
 ## EX2 无桨实物电机 HIL
 
 2026-12-04 在机架固定、螺旋桨已移除的台架上，飞控通过 USB 接 Jetson。电调和 MID-360 共用电源，先由飞控输出四路 1000 µs，再给共用电源上电。现场确认 PX4 通过丝印 CH5–CH8 驱动的四个实物电机均转动，并在仿真落地上锁后全部停下。飞控读回四路峰值均为 1255 µs。见 [EX2 实验记录](../Experiment/EX2/README.md)。
+
+## 2026-12-18 拆桨起转测试
+
+固定机架，飞控保持上锁，每次单路测试约 1.5 秒。现场目视判断转动，每次结束四路遥测均回到 1000 µs。M3 首次 1125 µs 未看清，采用复测结果。
+
+| 电机 | 未起转 | 本轮最低持续起转 |
+|---|---|---|
+| M1 右前、M2 左前 | 1120 µs 抖动 | 1125 µs |
+| M3 左后、M4 右后 | 1110 µs 不动 | 1115 µs |
+
+此前解锁怠速 1100–1102 µs 低于四路实测起转区间。四路各自在 1125 µs 均有成功记录，未验证反复冷启动或带载可靠性。未改动参数。
+
+### 1150 µs 重复起转与配置更新
+
+2026-12-18 四台电机分别从静止测试 3 次，每次约 1.5 秒。现场确认 12 次均顺利起转并停稳，遥测每次峰值 1150 µs，结束四路均为 1000 µs。断开电调动力后将 PWM_MAIN_MIN5 至 PWM_MAIN_MIN8 从 1100 改为 1150 µs，同步项目参数文件。重启读回 922 项，仅上述四项变化，上锁输出 1000 µs，最大值 1900 µs。最小值影响整个解锁输出范围。未验证新配置下四机同时解锁起转或带载表现。原始日志及参数快照存于本机 TRASH/idle1150-20261218/。

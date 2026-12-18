@@ -1,8 +1,50 @@
-# 软件部署与验证
+# KAMOME 软件部署与验证
 
 新设备按 [环境复建手册](REBUILD.md) 安装开发机与 Jetson。
 
+## Taskmgr
+
+Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。首版已部署，支持系统自检和 MID-360 采集。以下为整体设计，定位、视觉、规划、Offboard 控制权管理尚未接入。
+
+- **进程调度**。Taskmgr 按任务依赖启动和停止驱动、定位、视觉、规划及飞控通信进程。ROS 2 负责节点间通信。Taskmgr 根据数据是否持续更新判断模块就绪，同时记录进程退出和数据超时的原因。
+- **控制调度**。Taskmgr 管理任务状态和控制权，同一时刻只允许一个任务向 Offboard 接口提交控制目标。PX4 保留实时飞控、遥控联锁和失联保护。开机或服务重启后进入待命，不自动解锁、接管或续飞。
+- **调试入口**。调试机通过 Wi-Fi 或 USB 直连网络访问同一个 Taskmgr 实例，查看任务状态、模块健康和日志，经认证后请求启停任务。两条链路共用任务状态，重连不重复启动。Jetson 与 PX4 之间的 USB MAVLink 链路独立，调试机断开不等同于飞控失联。
+
+### 启动与调试
+
+笔记本从项目根目录操作。沿用本机私有的 `config/local.env` 中的 `JETSON_HOST`（用户名@USB地址）和 `JETSON_SSH_KEY`。首次使用前核实并保存 USB 主机密钥。Wi-Fi 复用同一主机密钥校验。
+
+```bash
+./taskmgr/ctl web
+# 在浏览器打开 http://127.0.0.1:8765/ ，Ctrl+C 关闭转发
+./taskmgr/ctl status
+./taskmgr/ctl start check
+./taskmgr/ctl stop "$RUN_ID"
+./taskmgr/ctl start mid360
+```
+
+停止前将 `RUN_ID` 设为状态中的 32 位 run 值。切换 Wi-Fi 时，在命令前加 `TASKMGR_WIFI=板端无线IPv4地址`。Web 转发前先关闭旧隧道。SSH 认证后访问板端用户私有 Unix 套接字，Web 仅监听调试机回环地址。共享调试机上的其他本地用户也可能访问开启的隧道，用完即关闭。
+
+同一时间只运行一个任务。自检持续输出负载与心跳，手动停止。采集任务启动驱动并监视点云和 IMU 的递增时间戳，避免与手工驱动同时运行。15 秒内未就绪或就绪后 3 秒没有健康更新时停止进程组并报告故障。状态页保留最近 40 条事件，按开机后秒数显示。服务重启清空状态，不恢复之前任务。
+
+重新部署前先停止任务。在笔记本项目根目录执行以下命令，板端需已有 ROS 工作区和雷达配置。安装启用用户级 systemd 服务及 linger，允许用户管理器在无人登录时运行。
+
+```bash
+source config/local.env
+tar cf - taskmgr | ssh -i "$JETSON_SSH_KEY" "$JETSON_HOST" 'cd ~/uav && tar xmf - && bash taskmgr/install.sh'
+```
+
+板端用 `systemctl --user status taskmgr` 排查，停用用 `systemctl --user disable --now taskmgr`。此操作不会关闭其他用户服务共用的 linger。
+
+### 后续验收计划
+
+1. Jetson 在没有调试机连接时冷启动，确认 Taskmgr 进入待命。分别经 Wi-Fi 和 USB 查询状态，切换连接后核对任务编号与进程数量。
+2. 以 EX3 验证调度。保持动力断开，先启动 MID-360 驱动，确认点云和 IMU 时间戳连续，再启动 FAST-LIO2。记录静止漂移、已知距离移动误差、回到起点的误差、输出频率、延迟与资源占用。此阶段不向 PX4 注入定位或发送控制目标。
+3. 中断雷达数据，检查 Taskmgr 能报告定位失效。停止任务后确认相关进程退出。EX4 再验证外部里程计接入 PX4。
+
 ## MID-360 数据采集
+
+当前整机雷达已装未接线。以下流程适用于供电和网络已接通的台架。独立启动前先停止 Taskmgr 的 mid360 任务。
 
 Jetson 使用 ROS 2 Jazzy、Livox SDK2 和 Livox ROS Driver 2。驱动读取板上的 `config/mid360.json`。该文件保存本机与实物雷达的地址，留在部署设备上。雷达接口的 NetworkManager 连接配置为随网线接入自动激活。
 
@@ -52,13 +94,99 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 
 原厂 N1 保留时，可用 DJI OSDK 读取遥测并发送飞行控制指令，由 N1 执行闭环控制。DJI 的 M100 设置流程包括通过 Micro-USB 接入 DJI Assistant 2、启用 API Control、匹配串口波特率和核对固件对应的 SDK 版本。M100 遥测使用 Broadcast，其遥控器 F 档允许 SDK 控制。此路径为资料核对，尚未在项目实物上验证。[软件设置](https://developer.dji.com/onboard-sdk/documentation/development-workflow/environment-setup.html) · [固件版本对应表](https://developer.dji.com/onboard-sdk/documentation/appendix/versioning.html) · [遥测](https://developer.dji.com/onboard-sdk/documentation/guides/component-guide-telemetry.html) · [控制权](https://developer.dji.com/onboard-sdk/documentation/guides/component-guide-control-authority.html) · [飞控示例](https://developer.dji.com/onboard-sdk/documentation/sample-doc/flight-control.html)
 
+## 下视测距接入
+
+2026-12-17 已验证 VL53L1X 手动启动及 MAVLink 读数。约 0.5 m 偶发跳至 1.2 m，需用大靶板排查多区域回波。当前未启用高度融合。
+
+本机 NxtPX4 V2 无卡固件的构建配置已启用 `vl53l0x` 和 `vl53l1x`。模块原理图标记 VL53L0X，但实物型号经用户确认为 VL53L1X。台架使用 I²C4 上的 `vl53l1x` 驱动，量程以实测为准。台架检查 PX4 的 `distance_sensor` 距离、朝向及有效性，再经现有 USB MAVLink 验证 Jetson 接收。先保持高度融合参数原值，测出不同地面上的有效范围、倾斜影响及失效行为，再决定是否启用测距辅助高度融合。[PX4 v1.17 测距驱动](https://docs.px4.io/v1.17/en/modules/modules_driver_distance_sensor)
+
+## ELRS 接收机与手动接管
+
+接收机通过 CRSF 使用 `GPS1 / UART1`，本项目不接 GPS。QGC 中将 `GPS_1_CONFIG` 设为 `Disabled`，释放该串口，再将 `RC_PORT_CONFIG` 设为 `GPS1`，保存并重启。若 `RC_INPUT_PROTO` 已锁定其他协议，将其改为 `CRSF`。当前无卡固件已包含 `rc_input` 驱动。
+
+2026-12-14 已通过 USB MAVLink 写入并保存 `GPS_1_CONFIG=0`、`RC_PORT_CONFIG=201` 和 `RC_INPUT_PROTO=6`。重启后读回一致，前后共同可见的参数仅有上述三项变化。禁用 GPS 后有 11 项 GPS 专用参数不再列出。`rc_input status` 确认 `/dev/ttyS0` 正在以 CRSF 等待信号，首次仅接 USB 时收到 0 字节。接收机正常供电亮灯后，UART1 已收到字节，驱动仍在搜索 CRSF，尚未发布有效遥控通道。用户确认遥控器与接收机尚未对频。后续两次检查中，UART 接收计数均为 6129，PX4 未发布 `input_rc` 或有效的 `RC_CHANNELS`。用户随后确认 ExpressLRS Lua 显示 `C`，无线链路已连接。换到另一 USB 控制器后复测，PX4 在 `/dev/ttyS0` 锁定 CRSF，连续收到 16 路通道，未报告失联或失控保护。拨动横滚和俯仰时，30 秒内采得 300 条 MAVLink 遥控通道消息，CH1 为 1001–2012 µs，CH2 为 989–2012 µs。QGC 第二次校准已完成，另通过 USB 读回确认 Roll 为 CH1、Pitch 为 CH2、Throttle 为 CH3、Yaw 为 CH4。四路端点均为 1000–2000 µs，横滚、俯仰和偏航中位为 1500 µs，油门最低位为 1000 µs。已保存参数并确认退出校准状态。飞行模式拨杆、手动接管和失联行为待验收。
+
+同日通过 USB 读到 PX4 的主电源总压约 23.08 V（MAVLink 采样约 23.05–23.10 V）。该值来自飞控电池 ADC，用户确认台架稳压源输出为 23 V，读数与供电设定相符。本次遥测同时显示 `BAT1_N_CELLS=4`、约 15 A 和 100% 电量，电流及电量参数尚未验收。
+
+### 实机拨杆联锁与历史配置
+
+当前有效模式为 Altitude 与 Offboard。下列 Stabilized 记录仅用于追溯旧配置。现场操作见[安全速查](SAFETY.md)。
+
+摇杆映射为 CH1 横滚、CH2 俯仰、CH3 油门、CH4 偏航。保留 SA、SB、SC、SD 的原始通道 CH5–CH8。实机人工模式更新为 Altitude，SD 高位请求 Jetson Offboard，低位请求 Altitude。Offboard 接管须通过 PX4 的外部设定值及状态估计检查。
+
+实机此前保存 `RC_MAP_FLTMODE=8`、`COM_FLTMODE1–5=8`（原 Stabilized 设置）、`COM_FLTMODE6=7`（Offboard）、`MAN_ARM_GESTURE=0` 和 `COM_DISARM_MAN=0`，USB 读回一致。已在上锁状态验证 SD 从高位 Offboard 拨回低位 Stabilized，Offboard 高位时报告外部控制信号缺失。实机已保存并读回 `COM_OBL_RC_ACT=4`（Land），保留 `COM_OF_LOSS_T=1.0`（Offboard 信号超时判定）和 `COM_FAIL_ACT_T=5.0`（通用失效动作延时，是否生效由 PX4 当前状态决定）。自动降落需要有效的本地高度和位置估计。Gazebo x500 关闭 GNSS 融合，由回环 MAVLink 注入模拟外部定位及 Offboard 指令。约 4.9 m 高度下，只中断指令时 PX4 进入 Land；同时中断两路时，PX4 先进入 Land，水平位置判无效后切到 Descend。两组均触地并自动上锁。Descend 依赖仍有效的姿态等机载估计，无水平位置控制。实际 Jetson 和实机降落待验收。用户确认地面上锁联锁，空中由 PX4 保护。实机已刷写联锁固件，`RC_MAP_ARM_SW=0`、`COM_RC_GND_ILK=1` 已读回。CH9 分配给 SE，SA 可保持高位。
+
+#### PX4 地面解锁联锁与 SE 急停
+
+[Commander 补丁](../config/rc-ground-interlock/px4.patch) 在飞控上执行，使用 `COM_RC_GND_ILK=1`、`RC_MAP_ARM_SW=0`、`RC_MAP_KILL_SW=0`、`MAN_ARM_GESTURE=0`、`COM_DISARM_MAN=0`。保持 CH3 油门、CH5–CH7 对应 SA/SB/SC、CH9 对应 SE 的标定。低、高分别要求归一化值小于 −0.9、大于 +0.9。遥控至少 9 路，帧龄小于 300 ms。
+
+**地面链路联锁**（SD 低为人工 Altitude，高为自动 Offboard）
+
+| 地面条件 | 飞控行为 |
+|---|---|
+| 未收到有效遥控 | 选择 Offboard 上锁待命，即使有外部指令也不允许解锁 |
+| 遥控有效，SD 高，无有效 Offboard 指令 | 上锁待命。若从人工档未起飞怠速切入，先上锁，避免模式切换被拒后仍处于人工怠速 |
+| 遥控有效，SD 低 | 允许按下述人工联锁操作，不要求 Jetson 在线 |
+| 指令恢复或遥控重连 | 保持上锁，SA 保持高位不能触发解锁。PX4 要求先在人工档解锁，有效指令流建立后才可切入 Offboard |
+
+飞控以 PX4 对 Offboard 控制消息时效、控制类型及对应估计有效性的检查为准，`COM_OF_LOSS_T=1`。该检查不识别发送端硬件身份。只有 USB、MAVLink 心跳或当前版本 Taskmgr 在线均不够。无遥控待命时 QGC 可显示 Offboard 信号缺失。起飞后按下表处理，断链不会直接触发 SE 停桨。
+
+- 正常解锁前确认落地、SE 松开、SB 和 SC 均低、油门最低。SA 低→高发起一次标准解锁检查。上电时 SA 已高不会解锁，外部 Arm 不能绕过联锁。地面 SA 降低或 SB/SC 离开低位会请求上锁，空中不因这三个开关直接停桨。
+- **人工落地后仍处于解锁状态，电机可能持续怠速。** 飞控实际处于 Altitude、遥控有效、SA 高、SB/SC 低且没有触发失效保护时，暂停未起飞和落地两种自动上锁计时。落地后将 SA 拨低，确认飞控已上锁、电机停转再靠近。仅收油门不会上锁。SD 请求自动时退出人工保持。
+- 自动降落沿用 PX4 落地上锁逻辑，`COM_DISARM_LAND=2`，从飞控确认落地开始计时。按实时飞行模式判断，不能只看 SD 的位置。离开人工保持条件恢复 PX4 原有计时和保护，失联、低电量、SE 急停和地面开关联锁优先。
+- **SE 连续按下 2 秒会强制上锁，空中也会停桨坠落。** 以飞控接收的 CH9 高位帧计时。松开、无效帧或帧间隔达到 300 ms 会打断计时。失联时无法通过 SE 发送指令。急停锁定期间强制输出上锁值，禁止执行器测试及新 ESC 校准。SE 松开不恢复动力。
+- 急停或失联迫降后先检查故障与机体，确认落地、SA 低位、SD 低位且飞控实际回到人工档。空中重连时 PX4 可能忽略初始 SD 位置，若仍显示 Offboard，保持 SA 低位重新拨 SD 高→低并核对模式。SE 松开、SB/SC 均低、CH3 低于 −0.8，SA 依次低→高→低→高。第一次仍锁定，第二次通过正常检查才解锁。许可中断、信号失效或检查失败需重新计数。`COM_SE_LATCHED` 由固件维护，禁止手改。锁定状态由 PX4 异步保存，立即掉电可能来不及写入，不得以重启代替安全检查。
+
+**空中失联与迫降**
+
+| 空中状态 | 处理 |
+|---|---|
+| 任意模式遥控丢失，包括同时丢失 Offboard | 持续请求 Land。RC 无效、接收帧超过 300 ms 或 PX4 判定人工控制信号丢失均可触发 |
+| 实际处于 Offboard，控制流失效 | 持续请求 Land。即使遥控有效也进入迫降 |
+| 人工 Altitude，遥控有效，仅 Jetson 失联 | 保持人工控制。低电量等其他保护仍可触发 |
+| 已因上述断链迫降 | 重连、移动摇杆、切换 SD 均不取消迫降。落地上锁后复用 SE 锁定，先排查故障，再按 SE 恢复流程操作 |
+
+Commander 通过飞控失效处理请求降落，跳过普通等待与接管，保留更高优先级的紧急保护。配置 `NAV_RCL_ACT=3`、`COM_OBL_RC_ACT=4`、`COM_OF_LOSS_T=1`、`COM_DISARM_LAND=2`。没有有效水平定位时 PX4 可能退为 Descend，仅控制下降，飞机可能水平漂移。受控下降仍要求姿态与高度估计有效。SE 人工急停独立，空中触发会停桨。飞控不能判断人工排查是否完成。
+
+用 `TEST_RC_LOSS=1 bash config/manual-altitude/run.sh` 验证人工档失去外部指令、随后失去遥控及重连。自动档用下述联锁脚本覆盖正常降落、单独中断控制流、同时失去外部定位及保留外部指令时的遥控丢失。
+
+完整板端固件用 `bash config/lipo6s-protection/build.sh` 构建，含无卡、联锁、定高及 6S 电压保护。单独的 `rc-ground-interlock` 与 `manual-altitude` 构建仅用于分项验证。仿真执行 `bash config/manual-altitude/build.sh sitl` 和 `bash config/manual-altitude/run.sh`，空中急停仅在仿真验收。另运行 `bash config/rc-ground-interlock/run-gazebo.sh` 检查正常 AUTO.LAND 与 Offboard 失联降落。自动测试分别在独立仿真中运行。设置 `LINK_CASE=ground`、`stream`、`both` 或 `rc` 可单测地面及正常降落、断控制流、断控制流和定位、仅断遥控。两个脚本默认共用实例 4，依次运行。
+
+#### 实机人工定高档
+
+实机已刷写并重启读回参数。SD 低位已实测选择 PX4 Altitude，SD 高位仍配置为 Offboard。CH3 归一化行程的 −70 至 +70 是高度保持区，按当前 1000–2000 µs 标定约为 1150–1850 µs。高于 +70 请求上升，低于 −70 请求下降，满杆目标约 0.5 m/s。油门死区和限速由 `MPC_ALT_THR_DZ=0.70`、`MPC_ALT_VEL_MAX=0.50` 实现，只用于 Altitude 模式。机载高度参考为气压高度，关闭 ToF 高度融合，测距继续通过 MAVLink 独立观测。Altitude 控制垂直高度，水平位置可随动量或风漂移。
+
+用 `bash config/manual-altitude/build.sh sitl` 构建并运行 `bash config/manual-altitude/run.sh` 可复现 Gazebo 试验。用 `bash config/manual-altitude/build.sh board` 构建 NxtPX4 V2 固件。该构建包含地面解锁联锁补丁。Gazebo 记录的满杆速度约为上升 0.49 m/s、下降 0.51 m/s，±70 边界各观察 4 秒的高度波动均约 0.017 m。实机飞行动态待验收。
+
+### Gazebo 拨杆验收
+
+2026-12-14 使用独立 PX4 SITL（系统编号 5）和 Gazebo x500。实体飞控通过 USB 提供 `RC_CHANNELS`，本机转发到回环地址上的模拟飞控。QGC 仅连接模拟飞控。RadioMaster 的 SC 拨杆实测为 CH7，三档约为 999、1503 和 2000 µs，SITL 分别切到 Stabilized、Altitude 和 Acro。重试前已重置仿真，Gazebo GUI 确认跟随 `x500_4`。第二次试飞已记录 Acro 解锁和离地，用户确认试飞通过。验收结束时 PX4 报告虚拟机已落地、已上锁。参数只配置到 SITL，实体飞控保持原设置。日志见 `TRASH/elrs-gps1-20261214/acro-sitl/`。
+
 ## Jetson 与 PX4 的 USB MAVLink
+
+2026-12-18 整机复核通过。开发机经 USB 网络访问待命的 Taskmgr，Jetson 独立读取到约 1 Hz 的 PX4 心跳并请求参数，MAIN 5–8 最小值均返回 1150 µs。飞控处于 Altitude 上锁状态。此项未测试 Offboard 接管。
 
 笔记本连接 Jetson 的 USB-C 数据接口进行 SSH 调试。NxtPX4 V2 的 USB-C 接口经数据线接 Jetson 的 USB-A 主机口。Jetson 端通过 `/dev/serial/by-id/` 选择名称含 NxtPX4 的 CDC ACM 串口，同一接口也可能显示为 `/dev/ttyACM0`。现有 `dialout` 权限可直接访问。
 
 已用板上的 pymavlink 验证 PX4 心跳、固件读回和参数读写。应用端通过这条 USB 接口交换 MAVLink 消息。项目统一使用 PCB 丝印 CH5–CH8、QGC Motor 1–4 和 DJI M1–M4 的对应顺序。微空 PX4 1.14.3 上，QGC 的逻辑 MAIN 编号与丝印有对应关系。实际接线、已写入的 `PWM_MAIN_FUNC5–8` 参数及逐路复测方法见 [硬件文档](HARDWARE.md#nxtpx4-v2-与-m100-的输出映射)。
 
+### 6S 电池低压保护与遥测
+
+已部署 [电压保护补丁](../config/lipo6s-protection/px4.patch)。主电池组端电压持续 ≤22.2 V 两秒时至少报低电量，持续 ≤21.6 V 一秒时至少报临界电量。初始阈值按 6S 组端电压设置，分别相当于 3.70 和 3.60 V 的单节平均值。保护与 PX4 原有余量告警并行，取较高等级；`COM_LOW_BAT_ACT=2` 使用 PX4 的 Land 失效动作。无 GPS 场景仍依赖可用的机载估计与 PX4 的下降降级路径。飞控只测组端电压，额定容量和平均单节电压不能代替逐节测量。[PX4 电池保护说明](https://docs.px4.io/v1.17/zh/config/safety#battery-failsafes)
+
+实际参数为 `BAT1_N_CELLS=6`、`BAT1_CAPACITY=5400`、`BAT1_V_EMPTY=3.5`、`BAT1_V_WARN=22.2`、`BAT1_V_LAND=21.6`。因电流输入未校准，`BAT1_A_PER_V=0`，遥测电流零值不用于判断实际负载。MAVLink 电压已经过本机 USB 验证，RadioMaster 在 EdgeTX 的 Telemetry → Discover New 中已确认收到主电池电压。Jetson 可直接订阅由串口所有者转发的 `BATTERY_STATUS`，在项目虚拟环境运行 `config/lipo6s-protection/read_voltage.py udpin:127.0.0.1:14551`，端口与实际 MAVLink 转发配置一致。Jetson 实机链路待接入验收。[EdgeTX 遥测菜单](https://manual.edgetx.org/bw-radios/model-select/telemetry)
+
+### 转入 Jetson 实机控制前的验收
+
+- 当前直连读回确认飞控为 Altitude、已上锁，姿态和本地垂直估计有效，水平位置和速度估计无效。`EKF2_EV_CTRL=0`，实机尚未开启 Jetson 外部定位融合。需要确定定位源、消息帧、时间戳、外参、质量标志和失效检测，然后才验收 Offboard 位置控制。
+- SD 只负责遥控器的模式请求。需要确认 Jetson 软件不会抢占人工档和上锁联锁。实机依次验收 SA/SB/SC、SD 在 Offboard 和 Altitude 间的交接、遥控失联、Jetson 进程停发、USB 拔插及恢复后的行为。失联保护见上文空中失联与迫降。Gazebo 已验证控制和定位的不同断连组合，实机切换仍待验证。
+- 由 Jetson 上单一进程持有 USB 飞控串口，QGC 和远程只读诊断经 MAVLink 转发。验收两端冷启动、Jetson 服务重启、USB 重插、实际供电和端口权限。无卡飞控在 Jetson 断开时缺少现有同链路日志，断连试验需要独立观测通道。
+- 主电池参数已改为 6S 5400 mAh，并启用低压告警与降落。待完成机上实际负载的电压、电流校验及 Jetson 端读数。VL53L1X 的自启动尚未配置，保留只读测距，未使用其数据融合高度。
+- 最终装机后验收传感器朝向、姿态与水平、实际载荷下的振动和 Altitude 定高。已有电机顺序、共地及逆顺时针台架记录可作为装机复核基线。
+
 ### 笔记本直连时的 USB 识别
+
+2026-12-14 遥控联调期间，飞控已进入 PX4 运行态并在线近 20 分钟。随后笔记本 xHCI 控制器报告停止响应，该控制器上的飞控、集线器和内置摄像头同时掉线。另一控制器已确认能重新枚举 USB 键盘。此时从 `journalctl -kf` 检查插入事件，优先将飞控接至已验证可用的另一控制器端口。普通用户执行 `dmesg` 出现权限错误时，可使用上述日志命令。换到另一 USB 控制器后，飞控从引导程序切换至正常的 PX4 USB 串口。原故障端口尚未复验。
 
 用 `lsusb` 和 `journalctl -k -f` 核对 VID:PID。`3162:004b` 是 PX4 引导程序，`1b8c:0036` 是 PX4 运行态，按住 BOOT 上电后出现的 `0483:df11` 是 STM32 ROM DFU。引导程序和运行态都可能显示 `HKUST UAV NxtPX4`，也都可能创建 `/dev/ttyACM0`。QGC 正常连接的验收依据是运行态串口持续存在并收到 PX4 的 MAVLink 心跳。
 
@@ -80,13 +208,13 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 
 2026-12-12 构建并刷写了基于 PX4 1.17.0 的 `hkust_nxt-dual_nosd`。板级配置禁用 NuttX 的 MMC/SD 和 STM32 SDMMC1，保留 USB CDC、MAVLink 和内部 Flash 参数。`dataman` 使用 RAM，任务和围栏数据随断电丢失，飞控不再能把 ULog 写入 microSD。缺卡预检配置沿用原设置。运行时已确认 `/dev/mmcsd0` 不存在且 `dataman` 分配了 68,528 字节 RAM。
 
-从项目根目录执行 `bash config/nxtpx4-v2-no-sd/build.sh` 可重建。镜像从 PX4 的 `build/hkust_nxt-dual_nosd/hkust_nxt-dual_nosd.px4` 获取。原厂 PX4 1.14.3 的整片 Flash 和独立参数备份保存在 [EX2 实验目录](../Experiment/EX2/README.md)。升级后核对并恢复了六项被新版本默认值替换的电机位置参数，第一次冷启动读回的 69 项 DJI 项目配置与基线一致。
+从项目根目录执行 `bash config/nxtpx4-v2-no-sd/build.sh` 可重建。镜像从 PX4 的 `build/hkust_nxt-dual_nosd/hkust_nxt-dual_nosd.px4` 获取。原厂 PX4 1.14.3 的整片 Flash 和独立参数备份仅保存在本机的 [EX2 实验目录](../Experiment/EX2/README.md)。升级后核对并恢复了六项被新版本默认值替换的电机位置参数，第一次冷启动读回的 69 项 DJI 项目配置与基线一致。
 
 刷写由 PX4 引导程序校验 CRC。在仅连接 USB 的条件下，断电 10 秒后冷启动两次，引导程序至 PX4 USB 枚举均约 6 秒。QGC 两次均收到 PX4 心跳，第二次由同一个进程自动重连。验收期间电调全程断开，未实测新固件的电调响应。此前原厂固件也有的 MTD 初始化报错仍会出现。
 
 ### 恢复 M100 PWM 配置
 
-[QGC 参数基线](../config/nxtpx4-v2-m100-pwm.params) 适用于本项目实测的 NxtPX4 V2 和微空 PX4 1.14.3，包含电机几何、MAIN 功能及 400 Hz PWM 设置。导入前确认机架是 Generic Quadcopter X（`SYS_AUTOSTART=4001`）、`SYS_HITL=0`，并保持电调断开。
+[QGC 参数基线](../config/nxtpx4-v2-m100-pwm.params) 源于本机 NxtPX4 V2 的微空 PX4 1.14.3 配置，2026-12-18 在定制 PX4 1.17.0 上将 MAIN 5–8 最小值更新为 1150 µs，上锁和最大值分别保留 1000 和 1900 µs。文件包含电机几何、MAIN 功能及 400 Hz PWM 设置。导入前确认机架是 Generic Quadcopter X（`SYS_AUTOSTART=4001`）、`SYS_HITL=0`，并保持电调断开。
 
 在 QGC 的 **车辆配置 → 参数 → 工具 → 从文件加载** 选择该文件，确认参数差异后应用。重启飞控，读回 [四路输出映射](HARDWARE.md#nxtpx4-v2-与-m100-的输出映射) 并逐路复测。更换固件或飞控时，先核对逻辑 MAIN 与物理针脚的映射。[QGC 参数操作说明](https://docs.qgroundcontrol.com/master/en/qgc-user-guide/setup_view/parameters.html)
 

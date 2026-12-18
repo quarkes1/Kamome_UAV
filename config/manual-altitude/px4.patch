@@ -1,0 +1,150 @@
+diff --git a/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.cpp b/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.cpp
+index 778cea5..b43ae1e 100644
+--- a/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.cpp
++++ b/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.cpp
+@@ -47,6 +47,7 @@ bool FlightTaskManualAltitude::updateInitialize()
+ 	bool ret = FlightTask::updateInitialize();
+ 
+ 	_sticks.checkAndUpdateStickInputs();
++	_altitude_mode_status.update();
+ 
+ 	if (_sticks_data_required) {
+ 		ret = ret && _sticks.isAvailable();
+@@ -86,13 +87,33 @@ void FlightTaskManualAltitude::_updateConstraintsFromEstimator()
+ 	}
+ }
+ 
++float FlightTaskManualAltitude::_throttleExpo() const
++{
++	if (_altitude_mode_status.get().nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL
++	    && _param_mpc_alt_thr_dz.get() >= 0.f) {
++		return math::expo_deadzone(_sticks.getThrottleZeroCentered(), 0.6f, _param_mpc_alt_thr_dz.get());
++	}
++
++	return _sticks.getThrottleZeroCenteredExpo();
++}
++
++float FlightTaskManualAltitude::_limitAltitudeSpeed(float speed) const
++{
++	if (_altitude_mode_status.get().nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL
++	    && _param_mpc_alt_vel_max.get() > 0.f) {
++		return fminf(speed, _param_mpc_alt_vel_max.get());
++	}
++
++	return speed;
++}
++
+ void FlightTaskManualAltitude::_scaleSticks()
+ {
+ 	// Use sticks input with deadzone and exponential curve for vertical velocity
+-	const float vel_max_up = fminf(_param_mpc_z_vel_max_up.get(), _velocity_constraint_up);
+-	const float vel_max_down = fminf(_param_mpc_z_vel_max_dn.get(), _velocity_constraint_down);
++	const float vel_max_up = _limitAltitudeSpeed(fminf(_param_mpc_z_vel_max_up.get(), _velocity_constraint_up));
++	const float vel_max_down = _limitAltitudeSpeed(fminf(_param_mpc_z_vel_max_dn.get(), _velocity_constraint_down));
+ 	const float vel_max_z = (_sticks.getThrottleZeroCentered() < 0.f) ? vel_max_down : vel_max_up;
+-	_velocity_setpoint(2) = vel_max_z * -_sticks.getThrottleZeroCenteredExpo();
++	_velocity_setpoint(2) = vel_max_z * -_throttleExpo();
+ }
+ 
+ void FlightTaskManualAltitude::_updateAltitudeLock()
+@@ -101,7 +122,7 @@ void FlightTaskManualAltitude::_updateAltitudeLock()
+ 	// If not locked, altitude setpoint is set to NAN.
+ 
+ 	// Check if user wants to break
+-	const bool apply_brake = fabsf(_sticks.getThrottleZeroCenteredExpo()) <= FLT_EPSILON;
++	const bool apply_brake = fabsf(_throttleExpo()) <= FLT_EPSILON;
+ 
+ 	// Check if vehicle has stopped
+ 	const bool stopped = (_param_mpc_hold_max_z.get() < FLT_EPSILON || fabsf(_velocity(2)) < _param_mpc_hold_max_z.get());
+@@ -235,7 +256,7 @@ void FlightTaskManualAltitude::_respectMaxAltitude()
+ 			_constraints.speed_up = _param_mpc_z_vel_max_up.get();
+ 		}
+ 
+-		if (_dist_to_bottom > _max_distance_to_ground && !(_sticks.getThrottleZeroCenteredExpo() < FLT_EPSILON)) {
++		if (_dist_to_bottom > _max_distance_to_ground && _throttleExpo() >= FLT_EPSILON) {
+ 			_velocity_setpoint(2) = math::constrain(-vel_constrained, 0.f, _param_mpc_z_vel_max_dn.get());
+ 		}
+ 
+@@ -296,7 +317,7 @@ void FlightTaskManualAltitude::_updateXYSetpoint()
+ bool FlightTaskManualAltitude::_checkTakeoff()
+ {
+ 	// stick is deflected above 65% throttle (throttle stick is in the range [-1,1])
+-	return _sticks.getThrottleZeroCentered() > 0.3f;
++	return _sticks.getThrottleZeroCentered() > 0.3f && _throttleExpo() > 0.f;
+ }
+ 
+ bool FlightTaskManualAltitude::update()
+@@ -305,6 +326,8 @@ bool FlightTaskManualAltitude::update()
+ 	_updateConstraintsFromEstimator();
+ 	_scaleSticks();
+ 	_updateSetpoints();
++	_constraints.speed_up = _limitAltitudeSpeed(_constraints.speed_up);
++	_constraints.speed_down = _limitAltitudeSpeed(_constraints.speed_down);
+ 	_constraints.want_takeoff = _checkTakeoff();
+ 	_max_distance_to_ground = INFINITY;
+ 
+diff --git a/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.hpp b/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.hpp
+index 92648da..70bfc72 100644
+--- a/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.hpp
++++ b/src/modules/flight_mode_manager/tasks/ManualAltitude/FlightTaskManualAltitude.hpp
+@@ -44,6 +44,7 @@
+ #include "FlightTask.hpp"
+ #include "StickTiltXY.hpp"
+ #include <uORB/Subscription.hpp>
++#include <uORB/topics/vehicle_status.h>
+ 
+ class FlightTaskManualAltitude : public FlightTask
+ {
+@@ -84,6 +85,8 @@ protected:
+ 	float _velocity_constraint_down{INFINITY};
+ 
+ 	DEFINE_PARAMETERS_CUSTOM_PARENT(FlightTask,
++					(ParamFloat<px4::params::MPC_ALT_THR_DZ>) _param_mpc_alt_thr_dz,
++					(ParamFloat<px4::params::MPC_ALT_VEL_MAX>) _param_mpc_alt_vel_max,
+ 					(ParamFloat<px4::params::MPC_HOLD_MAX_Z>) _param_mpc_hold_max_z,
+ 					(ParamInt<px4::params::MPC_ALT_MODE>) _param_mpc_alt_mode,
+ 					(ParamFloat<px4::params::MPC_HOLD_MAX_XY>) _param_mpc_hold_max_xy,
+@@ -96,6 +99,10 @@ protected:
+ 					_param_mpc_tko_speed /**< desired upwards speed when still close to the ground */
+ 				       )
+ private:
++	float _throttleExpo() const;
++	float _limitAltitudeSpeed(float speed) const;
++
++	uORB::SubscriptionData<vehicle_status_s> _altitude_mode_status{ORB_ID(vehicle_status)};
+ 	/**
+ 	 * Terrain following.
+ 	 * During terrain following, the position setpoint is adjusted
+diff --git a/src/modules/mc_pos_control/multicopter_altitude_mode_params.c b/src/modules/mc_pos_control/multicopter_altitude_mode_params.c
+index 4f617d0..45c6574 100644
+--- a/src/modules/mc_pos_control/multicopter_altitude_mode_params.c
++++ b/src/modules/mc_pos_control/multicopter_altitude_mode_params.c
+@@ -115,3 +115,28 @@ PARAM_DEFINE_FLOAT(MPC_HOLD_MAX_XY, 0.8f);
+  * @group Multicopter Position Control
+  */
+ PARAM_DEFINE_FLOAT(MPC_HOLD_MAX_Z, 0.6f);
++
++/**
++ * Throttle deadzone in manual Altitude mode
++ *
++ * Negative uses the shared manual stick deadzone.
++ *
++ * @min -1
++ * @max 0.95
++ * @decimal 2
++ * @group Multicopter Position Control
++ */
++PARAM_DEFINE_FLOAT(MPC_ALT_THR_DZ, -1.f);
++
++/**
++ * Symmetric manual climb and descent speed limit in Altitude mode
++ *
++ * Zero uses the existing separate climb and descent limits.
++ *
++ * @unit m/s
++ * @min 0
++ * @max 8
++ * @decimal 2
++ * @group Multicopter Position Control
++ */
++PARAM_DEFINE_FLOAT(MPC_ALT_VEL_MAX, 0.f);

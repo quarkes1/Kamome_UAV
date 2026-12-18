@@ -1,0 +1,17 @@
+[Unit]
+Description=UAV Taskmgr
+
+[Service]
+WorkingDirectory=%h/uav/taskmgr
+ExecStart=/usr/bin/python3 -u service.py
+RuntimeDirectory=uav-taskmgr
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=6
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

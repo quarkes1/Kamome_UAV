@@ -5,7 +5,7 @@
 ## 开发机
 
 ```bash
-git clone git@github.com:quarkes1/UAV.git ~/uav
+git clone https://github.com/quarkes1/Kamome_UAV.git ~/uav
 cd ~/uav
 bash setup/bootstrap.sh dev
 ```
@@ -23,14 +23,14 @@ cd ~/uav
 ./downloads/QGroundControl-x86_64.AppImage
 ```
 
-检查 Gazebo 中的 x500 能启动、QGC 能连接模拟飞控。EX1、EX2 分别见 [EX1](../Experiment/EX1/README.md) 和 [EX2](../Experiment/EX2/README.md)。无卡版可运行 `bash config/nxtpx4-v2-no-sd/build.sh` 重建，产物输出到 PX4 的 `build/hkust_nxt-dual_nosd/`，统一的 M100 PWM 参数见 [参数文件](../config/nxtpx4-v2-m100-pwm.params)。
+检查 Gazebo 中的 x500 能启动、QGC 能连接模拟飞控。EX1、EX2 分别见 [EX1](../Experiment/EX1/README.md) 和 [EX2](../Experiment/EX2/README.md)。当前整机固件使用 `bash config/lipo6s-protection/build.sh`，包含无卡、联锁、定高和电池保护。只复建基础无卡版可运行 `bash config/nxtpx4-v2-no-sd/build.sh` 重建，产物输出到 PX4 的 `build/hkust_nxt-dual_nosd/`，统一的 M100 PWM 参数见 [参数文件](../config/nxtpx4-v2-m100-pwm.params)。
 
 ## Jetson
 
 先用 NVIDIA 的镜像为实际载板安装 Jetson Linux 39.2.2 和 CUDA 组件。按 ROS 2 官方指南添加 Noble 的 ROS apt 源并安装 `ros-jazzy-ros-base`。校准系统时钟后验证 CUDA 工具链，再搭建应用层。 [Jetson Linux 发布说明](https://docs.nvidia.com/jetson/archives/r39.2.2/ReleaseNotes/Jetson_Linux_Release_Notes_r39.2.2.pdf) · [ROS 2 Jazzy 安装指南](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)
 
 ```bash
-git clone git@github.com:quarkes1/UAV.git ~/uav
+git clone https://github.com/quarkes1/Kamome_UAV.git ~/uav
 cd ~/uav
 bash setup/bootstrap.sh jetson
 source ros_ws/install/setup.bash
@@ -38,7 +38,9 @@ source ros_ws/install/setup.bash
 ros2 interface show livox_ros_driver2/msg/CustomMsg
 ```
 
-安装后用新登录会话确认 `dialout`。开发机接 Jetson 的 USB 设备口，飞控及相机接 Jetson 的 USB 主机口。开发机使用自行生成的 SSH 密钥，把**公钥**安装到 Jetson，并在开发机的本地环境中设置 `JETSON_HOST` 与可选的 `JETSON_SSH_KEY`。前者填实际的 `用户名@USB网口IPv4`，后者填该会话使用的私钥路径。随后用 `ssh "$JETSON_HOST"` 或带对应 `-i` 的命令验收。两项 `export` 命令可保存在被忽略的 `config/local.env`，实验和点云预览入口会自动读取。
+安装后用新登录会话确认 `dialout`。开发机接 Jetson 的 USB 设备口，飞控及相机接 Jetson 的 USB 主机口。开发机使用自行生成的 SSH 密钥，把**公钥**安装到 Jetson，并在开发机的本地环境中设置 `JETSON_HOST` 与 `JETSON_SSH_KEY`。前者填实际的 `用户名@USB网口IPv4`，后者填该会话使用的私钥路径。随后用 `ssh "$JETSON_HOST"` 或带对应 `-i` 的命令验收。Taskmgr 要求将两项 `export` 命令保存在被忽略的 `config/local.env`，实验和点云预览入口会自动读取。
+
+按 [Taskmgr 部署与自检](../taskmgr/README.md) 安装用户服务，先用 check 验证启停。新设备首次 SSH 连接应通过可信渠道核对主机指纹。两端用 `git rev-parse HEAD` 对比版本。
 
 ### 传感器
 

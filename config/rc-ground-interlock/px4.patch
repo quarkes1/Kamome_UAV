@@ -1,0 +1,353 @@
+diff --git a/src/modules/commander/Commander.cpp b/src/modules/commander/Commander.cpp
+index 663223c..d1fe053 100644
+--- a/src/modules/commander/Commander.cpp
++++ b/src/modules/commander/Commander.cpp
+@@ -546,12 +546,144 @@ static constexpr const char *arm_disarm_reason_str(arm_disarm_reason_t calling_r
+ 	return "";
+ };
+ 
++void Commander::groundArmingInterlock()
++{
++	// Restore the saved stop on boot. A parameter refresh must never clear a live latch.
++	_se_locked |= _param_com_se_latched.get();
++	_manual_idle_hold = false;
++
++	if (!_param_com_rc_gnd_ilk.get() && !_se_locked && !_link_landing) {
++		_interlock_sa_low_seen = false;
++		_se_since = 0;
++		return;
++	}
++
++	rc_channels_s rc{};
++	const bool valid = _rc_channels_sub.copy(&rc) && !rc.signal_lost && rc.channel_count >= 9
++			   && rc.timestamp != 0 && hrt_elapsed_time(&rc.timestamp) < 300_ms;
++	const bool pressed = valid && rc.channels[8] > 0.9f;
++	const bool released = valid && rc.channels[8] < -0.9f;
++	const bool permit = valid && rc.channels[5] < -0.9f && rc.channels[6] < -0.9f;
++	const bool sa_high = valid && rc.channels[4] > 0.9f;
++
++	// Count receiver samples, never wall time spent replaying the last frame.
++	if (!valid || rc.timestamp < _interlock_last_rc || rc.timestamp - _interlock_last_rc >= 300_ms) {
++		_se_since = 0;
++		_interlock_sa_low_seen = false;
++		_se_first_cycle = false;
++	}
++
++	_interlock_last_rc = valid ? rc.timestamp : 0;
++
++	if (!pressed) {
++		_se_since = 0;
++
++	} else if (!_se_since) {
++		_se_since = rc.timestamp;
++
++	} else if (!_se_locked && rc.timestamp - _se_since >= 2_s) {
++		_se_locked = true;
++		_param_com_se_latched.set(true);
++		_param_com_se_latched.commit();
++		mavlink_log_critical(&_mavlink_log_pub, "SE emergency stop latched\t");
++	}
++
++	if (_se_locked && isArmed()) {
++		disarm(arm_disarm_reason_t::kill_switch, true);
++	}
++
++	// Gate the raw SD request too: PX4 can reject an Offboard transition
++	// and leave the previous manual mode active when setpoints are absent.
++	constexpr uint8_t offboard = vehicle_status_s::NAVIGATION_STATE_OFFBOARD;
++	const bool auto_requested = !valid || rc.channels[7] > 0.5f;
++	const bool offboard_ready = !_failsafe_flags.offboard_control_signal_lost
++				    && _offboard_control_mode_sub.get().timestamp != 0;
++	const bool link_blocked = !valid || (auto_requested && !offboard_ready);
++
++	if (link_blocked && isArmed() && _vehicle_land_detected.landed && !_have_taken_off_since_arming) {
++		disarm(arm_disarm_reason_t::rc_switch);
++	}
++
++	if (!isArmed() && auto_requested && _user_mode_intention.get() != offboard) {
++		_user_mode_intention.change(offboard);
++	}
++
++	if (isArmed()) {
++		_interlock_sa_low_seen = false;
++		_se_first_cycle = false;
++		// An active landing is separate from the motor stop latch. Never assert
++		// lockdown in flight simply because a link has timed out.
++		const bool rc_lost = !valid || _failsafe_flags.manual_control_signal_lost;
++		const bool stream_lost = _vehicle_status.nav_state == offboard && !offboard_ready;
++
++		if (!_link_landing && !_vehicle_land_detected.landed && (rc_lost || stream_lost)) {
++			_link_landing = true;
++			mavlink_log_critical(&_mavlink_log_pub, "Forced landing: %s lost\t", rc_lost ? "RC" : "Offboard");
++		}
++
++		_manual_idle_hold = !_link_landing && !auto_requested && permit && sa_high && !_vehicle_status.failsafe
++					 && !_failsafe_flags.manual_control_signal_lost
++					 && _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_ALTCTL;
++
++		if (valid && !(permit && sa_high) && _vehicle_land_detected.landed) {
++			disarm(arm_disarm_reason_t::rc_switch);
++		}
++
++		return;
++	}
++
++	// Require the selected mode to match SD before accepting a new SA edge.
++	if (link_blocked || auto_requested != (_vehicle_status.nav_state == offboard)
++	    || auto_requested != (_user_mode_intention.get() == offboard)
++	    || !released || !permit || !_vehicle_land_detected.landed || _vehicle_status.rc_calibration_in_progress
++	    || _vehicle_status.calibration_enabled || _actuator_armed.in_esc_calibration_mode
++	    || (_se_locked && rc.channels[2] >= -0.8f)) {
++		_interlock_sa_low_seen = false;
++		_se_first_cycle = false;
++		return;
++	}
++
++	if (rc.channels[4] < -0.9f) {
++		_interlock_sa_low_seen = true;
++
++	} else if (sa_high && _interlock_sa_low_seen) {
++		_interlock_sa_low_seen = false;
++
++		if (_se_locked && !_se_first_cycle) {
++			_se_first_cycle = true;
++			mavlink_log_info(&_mavlink_log_pub, "SE locked: SA 1/2\t");
++			return;
++		}
++
++		_se_first_cycle = false;
++		_interlock_arm_request = true;
++		arm(arm_disarm_reason_t::rc_switch);
++		_interlock_arm_request = false;
++
++		if (isArmed() && _se_locked) {
++			_se_locked = false;
++			_param_com_se_latched.set(false);
++			_param_com_se_latched.commit();
++			mavlink_log_info(&_mavlink_log_pub, "SE lock cleared by SA 2/2\t");
++		}
++	}
++}
++
+ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_preflight_checks)
+ {
+ 	if (isArmed()) {
+ 		return TRANSITION_NOT_CHANGED;
+ 	}
+ 
++	if (_param_com_rc_gnd_ilk.get() || _se_locked) {
++		if (!_interlock_arm_request) {
++			mavlink_log_critical(&_mavlink_log_pub, "Arming denied: use the RC ground interlock\t");
++			return TRANSITION_DENIED;
++		}
++
++		run_preflight_checks = true;
++	}
++
+ 	if (_vehicle_status.calibration_enabled
+ 	    || _vehicle_status.rc_calibration_in_progress
+ 	    || _actuator_armed.in_esc_calibration_mode) {
+@@ -564,7 +696,7 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
+ 	}
+ 
+ 	// allow a grace period for re-arming: preflight checks don't need to pass during that time, for example for accidental in-air disarming
+-	if (calling_reason == arm_disarm_reason_t::rc_switch
++	if (!_param_com_rc_gnd_ilk.get() && !_se_locked && calling_reason == arm_disarm_reason_t::rc_switch
+ 	    && ((_last_disarmed_timestamp != 0) && (hrt_elapsed_time(&_last_disarmed_timestamp) < 5_s))) {
+ 
+ 		run_preflight_checks = false;
+@@ -668,6 +800,16 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
+ 	_vehicle_status.latest_disarming_reason = (uint8_t)calling_reason;
+ 	_vehicle_status.takeoff_time = 0;
+ 
++	if (_link_landing) {
++		_link_landing = false;
++		_se_locked = true;
++		_se_first_cycle = false;
++		_interlock_sa_low_seen = false;
++		_param_com_se_latched.set(true);
++		_param_com_se_latched.commit();
++		mavlink_log_critical(&_mavlink_log_pub, "Link landing locked: inspect before SA recovery\t");
++	}
++
+ 	_have_taken_off_since_arming = false;
+ 
+ 	_last_disarmed_timestamp = hrt_absolute_time();
+@@ -1361,7 +1503,7 @@ Commander::handle_command(const vehicle_command_s &cmd)
+ 
+ 				} else if ((int)(cmd.param7) == 1) {
+ 					/* do esc calibration */
+-					if (check_battery_disconnected(&_mavlink_log_pub)) {
++					if (!_se_locked && check_battery_disconnected(&_mavlink_log_pub)) {
+ 						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
+ 
+ 						if (_safety.isButtonAvailable() && !_safety.isSafetyOff()) {
+@@ -1595,7 +1737,7 @@ void Commander::handleCommandsFromModeExecutors()
+ 
+ unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
+ {
+-	if (isArmed() || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
++	if (_se_locked || isArmed() || (_safety.isButtonAvailable() && !_safety.isSafetyOff())) {
+ 		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
+ 	}
+ 
+@@ -1840,6 +1982,8 @@ void Commander::run()
+ 
+ 		_home_position.update(_param_com_home_en.get(), !isArmed() && _vehicle_land_detected.landed && !_mission_in_progress);
+ 
++		groundArmingInterlock();
++
+ 		handleAutoDisarm();
+ 
+ 		battery_status_check();
+@@ -1918,7 +2062,7 @@ void Commander::run()
+ 		_actuator_armed.armed = isArmed();
+ 		_actuator_armed.prearmed = getPrearmState();
+ 		_actuator_armed.ready_to_arm = _vehicle_status.pre_flight_checks_pass || isArmed();
+-		_actuator_armed.lockdown = _multicopter_throw_launch.isThrowLaunchInProgress();
++		_actuator_armed.lockdown = _se_locked || _multicopter_throw_launch.isThrowLaunchInProgress();
+ 		// _actuator_armed.kill // action_request_s::ACTION_KILL
+ 		_actuator_armed.termination = (_vehicle_status.nav_state == _vehicle_status.NAVIGATION_STATE_TERMINATION);
+ 		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
+@@ -2287,7 +2431,10 @@ void Commander::handleAutoDisarm()
+ 			const bool auto_disarm_land_enabled = _param_com_disarm_land.get() > 0 && !_mission_in_progress
+ 							      && !_config_overrides.disable_auto_disarm;
+ 
+-			if (auto_disarm_land_enabled && _have_taken_off_since_arming) {
++			if (_manual_idle_hold) {
++				_auto_disarm_landed.set_state_and_update(false, hrt_absolute_time());
++
++			} else if ((_link_landing || auto_disarm_land_enabled) && _have_taken_off_since_arming) {
+ 				_auto_disarm_landed.set_hysteresis_time_from(false, _param_com_disarm_land.get() * 1_s);
+ 				_auto_disarm_landed.set_state_and_update(_vehicle_land_detected.landed, hrt_absolute_time());
+ 
+@@ -2344,6 +2491,7 @@ bool Commander::handleModeIntentionAndFailsafe()
+ 
+ 	FailsafeBase::State state{};
+ 	state.armed = isArmed();
++	state.link_landing = _link_landing;
+ 	state.vtol_in_transition_mode = _vehicle_status.in_transition_mode;
+ 	state.mission_finished = _mission_result_sub.get().finished;
+ 	state.user_intended_mode = _user_mode_intention.get();
+diff --git a/src/modules/commander/Commander.hpp b/src/modules/commander/Commander.hpp
+index e079d13..8cb03e5 100644
+--- a/src/modules/commander/Commander.hpp
++++ b/src/modules/commander/Commander.hpp
+@@ -70,6 +70,7 @@
+ #include <uORB/topics/distance_sensor.h>
+ #include <uORB/topics/iridiumsbd_status.h>
+ #include <uORB/topics/manual_control_setpoint.h>
++#include <uORB/topics/rc_channels.h>
+ #include <uORB/topics/mission_result.h>
+ #include <uORB/topics/offboard_control_mode.h>
+ #include <uORB/topics/parameter_update.h>
+@@ -142,6 +143,7 @@ private:
+ 	void dataLinkCheck();
+ 
+ 	void manualControlCheck();
++	void groundArmingInterlock();
+ 
+ 	void offboardControlCheck();
+ 
+@@ -288,7 +290,17 @@ private:
+ 	vehicle_control_mode_s  _vehicle_control_mode{};
+ 	vtol_vehicle_status_s	_vtol_vehicle_status{};
+ 
++	bool _interlock_sa_low_seen{false};
++	bool _interlock_arm_request{false};
++	bool _manual_idle_hold{false};
++	bool _link_landing{false};
++	bool _se_locked{false};
++	bool _se_first_cycle{false};
++	hrt_abstime _se_since{0};
++	hrt_abstime _interlock_last_rc{0};
++
+ 	// Subscriptions
++	uORB::Subscription _rc_channels_sub{ORB_ID(rc_channels)};
+ 	uORB::Subscription					_action_request_sub{ORB_ID(action_request)};
+ 	uORB::Subscription					_cpuload_sub{ORB_ID(cpuload)};
+ 	uORB::Subscription					_iridiumsbd_status_sub{ORB_ID(iridiumsbd_status)};
+@@ -331,6 +343,8 @@ private:
+ 	DEFINE_PARAMETERS(
+ 		(ParamFloat<px4::params::COM_DISARM_LAND>)  _param_com_disarm_land,
+ 		(ParamFloat<px4::params::COM_DISARM_PRFLT>) _param_com_disarm_prflt,
++		(ParamBool<px4::params::COM_SE_LATCHED>) _param_com_se_latched,
++		(ParamBool<px4::params::COM_RC_GND_ILK>) _param_com_rc_gnd_ilk,
+ 		(ParamBool<px4::params::COM_DISARM_MAN>)    _param_com_disarm_man,
+ 		(ParamInt<px4::params::COM_DL_LOSS_T>)      _param_com_dl_loss_t,
+ 		(ParamInt<px4::params::COM_HLDL_LOSS_T>)    _param_com_hldl_loss_t,
+diff --git a/src/modules/commander/commander_params.c b/src/modules/commander/commander_params.c
+index 2c53e36..641fda2 100644
+--- a/src/modules/commander/commander_params.c
++++ b/src/modules/commander/commander_params.c
+@@ -279,6 +279,28 @@ PARAM_DEFINE_INT32(COM_ARM_SWISBTN, 0);
+  */
+ PARAM_DEFINE_INT32(COM_DISARM_MAN, 1);
+ 
++/**
++ * Require SA/CH5, SB/CH6 and SC/CH7 ground arming interlock
++ *
++ * SA must transition from low to high with SB and SC low. On the
++ * ground, leaving the permitted switch positions disarms the vehicle.
++ *
++ * @group Commander
++ * @boolean
++ */
++PARAM_DEFINE_INT32(COM_RC_GND_ILK, 0);
++
++/**
++ * Saved emergency motor stop state (managed by Commander)
++ *
++ * Hold CH9 high for two seconds to stop. Release and cycle SA twice
++ * on the ground with low throttle and SB/SC low to recover.
++ *
++ * @group Commander
++ * @boolean
++ */
++PARAM_DEFINE_INT32(COM_SE_LATCHED, 0);
++
+ /**
+  * Battery failsafe mode
+  *
+diff --git a/src/modules/commander/failsafe/failsafe.cpp b/src/modules/commander/failsafe/failsafe.cpp
+index 6a61d65..063dfbd 100644
+--- a/src/modules/commander/failsafe/failsafe.cpp
++++ b/src/modules/commander/failsafe/failsafe.cpp
+@@ -447,6 +447,12 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
+ {
+ 	updateArmingState(time_us, state.armed, status_flags);
+ 
++	// Commander holds this request until disarm. Keep native Land -> Descend
++	// fallback and higher priority emergency actions in the arbitration.
++	_last_link_landing = checkFailsafe(_caller_id_link_landing, _last_link_landing,
++					  state.armed && state.link_landing,
++					  ActionOptions(Action::Land).allowUserTakeover(UserTakeoverAllowed::Never).cannotBeDeferred());
++
+ 	const bool in_forward_flight = state.vehicle_type == vehicle_status_s::VEHICLE_TYPE_FIXED_WING
+ 				       || state.vtol_in_transition_mode;
+ 
+diff --git a/src/modules/commander/failsafe/failsafe.h b/src/modules/commander/failsafe/failsafe.h
+index 9a9384f..62f6ab5 100644
+--- a/src/modules/commander/failsafe/failsafe.h
++++ b/src/modules/commander/failsafe/failsafe.h
+@@ -175,6 +175,8 @@ private:
+ 	static ActionOptions fromPosLowActParam(int param_value);
+ 	static ActionOptions fromRemainingFlightTimeLowActParam(int param_value);
+ 
++	const int _caller_id_link_landing{genCallerId()};
++	bool _last_link_landing{false};
+ 	const int _caller_id_mode_fallback{genCallerId()};
+ 	bool _last_state_mode_fallback{false};
+ 	const int _caller_id_mission_control_lost{genCallerId()};
+diff --git a/src/modules/commander/failsafe/framework.h b/src/modules/commander/failsafe/framework.h
+index a0ff266..0546332 100644
+--- a/src/modules/commander/failsafe/framework.h
++++ b/src/modules/commander/failsafe/framework.h
+@@ -129,6 +129,7 @@ public:
+ 		uint8_t vehicle_type;
+ 		bool vtol_in_transition_mode{false};
+ 		bool mission_finished{false};
++		bool link_landing{false};
+ 	};
+ 
+ 	FailsafeBase(ModuleParams *parent);

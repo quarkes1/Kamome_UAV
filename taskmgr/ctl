@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source config/local.env
+target=$JETSON_HOST
+if [[ -n ${TASKMGR_WIFI:-} ]]; then
+    target="${JETSON_HOST%@*}@$TASKMGR_WIFI"
+fi
+remote=(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes
+        -o "HostKeyAlias=${JETSON_HOST#*@}" -i "$JETSON_SSH_KEY" "$target")
+case ${1:-status} in
+    web)
+        runtime=$("${remote[@]}" 'echo "$XDG_RUNTIME_DIR"')
+        [[ $runtime =~ ^/run/user/[0-9]+$ ]]
+        echo 'http://127.0.0.1:8765/  (Ctrl+C 关闭隧道)'
+        exec "${remote[@]}" -N -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ExitOnForwardFailure=yes -L "127.0.0.1:8765:$runtime/uav-taskmgr/control.sock"
+        ;;
+    status) args=http://localhost/status ;;
+    start) [[ ${2:-} =~ ^(check|mid360)$ ]] || exit 2; args="-X POST -H X-Taskmgr:1 http://localhost/start/$2" ;;
+    stop) [[ ${2:-} =~ ^[0-9a-f]{32}$ ]] || exit 2; args="-X POST -H X-Taskmgr:1 http://localhost/stop/$2" ;;
+    *) echo 'ctl status | web | start check | start mid360 | stop RUN_ID' >&2; exit 2 ;;
+esac
+"${remote[@]}" "curl -fsS --noproxy localhost --unix-socket \"\$XDG_RUNTIME_DIR/uav-taskmgr/control.sock\" $args "
