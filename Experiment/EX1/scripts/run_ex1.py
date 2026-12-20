@@ -25,7 +25,22 @@ parser.add_argument('--no-gui', action='store_true')
 parser.add_argument('--no-qgc', action='store_true')
 parser.add_argument('--motor-bench', choices=('unpowered','powered'),
                     help='Use EX2 guarded physical PWM and the short bench mission')
+parser.add_argument('--kmgr',type=Path)
 args = parser.parse_args()
+if args.kmgr:
+    if not args.motor_bench or not args.no_qgc:
+        parser.error('kmgr requires EX2 and --no-qgc')
+    import base64
+    import sys
+    sys.path.insert(0,str(uav/'taskmgr'))
+    from kmgr import parse,bench_check
+    source = args.kmgr.read_bytes()
+    bench_check(parse(source.decode()))
+    encoded = base64.b64encode(source).decode()
+    import json
+    status = json.loads(subprocess.check_output([uav/'taskmgr/ctl','status']))
+    if status.get('state') != 'idle' or status.get('mission_saved') is not False:
+        parser.error('HIL requires idle Taskmgr without a saved boot mission')
 if args.mission and args.mode != 'hitl':
     parser.error('--mission requires hitl mode')
 if args.motor_bench and (args.mode != 'hitl' or not args.mission or args.usb_only_confirmed):
@@ -101,17 +116,22 @@ with ExitStack() as stack:
             subprocess.run(remote('px4_mode',(prefix+'enter',)),stdin=control,stdout=status_log,
                            stderr=subprocess.STDOUT,check=True,timeout=35)
     livox_args = ('--wait-network',) if args.motor_bench=='powered' else ()
-    launch('jetson-livox',remote('livox_probe',livox_args),scripts/'livox_probe.py')
+    if not args.kmgr:
+        launch('jetson-livox',remote('livox_probe',livox_args),scripts/'livox_probe.py')
     launch('jetson-usb',remote('serial_relay',(host_ip,)),scripts/'serial_relay.py')
     launch('gazebo-server',['gz','sim','-r','-s',str(experiment/'config'/f'{args.mode}.sdf')])
     if not args.no_gui:
         launch('gazebo-gui',['gz','sim','-g'])
     if not args.no_qgc:
         launch('qgc',[str(uav/'downloads/QGroundControl-x86_64.AppImage')])
-    bridge = launch('bridge',[os.sys.executable,str(scripts/'gazebo_bridge.py'),args.mode,host_ip,jetson_ip])
+    bridge = launch('bridge',[os.sys.executable,str(scripts/'gazebo_bridge.py'),args.mode,host_ip,jetson_ip]+(['--kmgr'] if args.kmgr else []))
     mission_args = ('--motor-bench',) if args.motor_bench else ()
     if args.motor_bench=='powered':
         mission_args += (f'ex2-power-{now}.ready',)
+    if args.kmgr:
+        mission_args += ('--kmgr',encoded,host_ip)
+        if args.motor_bench == 'powered':
+            print(f'After waiting_for_power, confirm only on site: ~/uav/temp/ex2-power-{now}.ready',flush=True)
     mission = launch('jetson-mission',remote('jetson_flight',mission_args),scripts/'jetson_flight.py') if args.mission else None
     deadline = time.monotonic()+args.seconds if args.seconds else float('inf')
     print('HIL bench running; Ctrl+C to stop' if args.motor_bench else 'EX1 running; Ctrl+C to stop',flush=True)
@@ -127,5 +147,9 @@ with ExitStack() as stack:
                 time.sleep(3)
                 break
             time.sleep(.3)
+        else:
+            if args.kmgr:
+                raise SystemExit('kmgr bench deadline expired')
     except KeyboardInterrupt:
-        pass
+        if args.kmgr:
+            raise SystemExit(130)

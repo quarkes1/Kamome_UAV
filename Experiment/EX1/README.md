@@ -2,7 +2,7 @@
 
 [实验索引](../README.md) · [安全与联锁](../../docs/SAFETY.md) · [环境复建](../../docs/REBUILD.md)
 
-以下为专用台架的接线与试验记录。当前整机 MID-360 已装未接线，涉及雷达的步骤须先恢复供电和网络。
+以下为专用台架的接线与试验记录。复现前核对雷达供电和网络。
 
 笔记本运行 Gazebo Harmonic 和 QGroundControl，通过 USB 网络连接 Jetson。飞控通过 USB 接 Jetson，MID-360 通过以太网接 Jetson。实验期间断开飞控与电调之间的全部信号线，保持电调和电机断电。
 

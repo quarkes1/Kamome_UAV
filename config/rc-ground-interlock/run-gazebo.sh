@@ -27,6 +27,13 @@ export PX4_PARAM_COM_RC_IN_MODE=0 PX4_PARAM_RC_CHAN_CNT=16 PX4_PARAM_RC_MAP_ROLL
 export PX4_PARAM_RC_MAP_THROTTLE=3 PX4_PARAM_RC_MAP_YAW=4
 export PX4_PARAM_RC_MAP_FLTMODE=8 PX4_PARAM_COM_FLTMODE1=8 PX4_PARAM_COM_FLTMODE6=7
 export PX4_PARAM_EKF2_GPS_CTRL=0 PX4_PARAM_EKF2_EV_CTRL=1 PX4_PARAM_EKF2_EV_DELAY=0
+if [[ $LINK_CASE == kmgr ]]; then
+    export PX4_PARAM_COM_FLTMODE1=1
+    if [[ ${KAMOME_LIO_SIM:-0} == 1 ]]; then
+        source "$project/config/local.env"
+        export JETSON_HOST JETSON_SSH_KEY
+    fi
+fi
 export PYTHONPATH="/usr/lib/python3/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
 # Start Gazebo explicitly so the PX4 bridge can discover its existing clock.
 export PX4_GZ_STANDALONE=1 PX4_GZ_WORLD=default
@@ -46,4 +53,8 @@ for attempt in {1..30}; do
 done
 "$build/bin/px4" -i 4 -d "$build/etc" > sitl.log 2>&1 &
 px4_pid=$!
-"$project/.venv-px4/bin/python" -u "$profile/gazebo_check.py" | tee check.log
+if [[ $LINK_CASE == kmgr ]]; then
+    "$project/.venv-px4/bin/python" -u "$project/taskmgr/sitl.py" "$1" | tee check.log
+else
+    "$project/.venv-px4/bin/python" -u "$profile/gazebo_check.py" | tee check.log
+fi

@@ -4,13 +4,15 @@
 
 ## Taskmgr
 
-Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。首版已部署，支持系统自检和 MID-360 采集。以下为整体设计，定位、视觉、规划、Offboard 控制权管理尚未接入。
+Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。首版已部署，支持系统自检和 MID-360 采集。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位和 Offboard 定高实验。视觉与规划尚未接入。
 
 - **进程调度**。Taskmgr 按任务依赖启动和停止驱动、定位、视觉、规划及飞控通信进程。ROS 2 负责节点间通信。Taskmgr 根据数据是否持续更新判断模块就绪，同时记录进程退出和数据超时的原因。
 - **控制调度**。Taskmgr 管理任务状态和控制权，同一时刻只允许一个任务向 Offboard 接口提交控制目标。PX4 保留实时飞控、遥控联锁和失联保护。开机或服务重启后进入待命，不自动解锁、接管或续飞。
 - **调试入口**。调试机通过 Wi-Fi 或 USB 直连网络访问同一个 Taskmgr 实例，查看任务状态、模块健康和日志，经认证后请求启停任务。两条链路共用任务状态，重连不重复启动。Jetson 与 PX4 之间的 USB MAVLink 链路独立，调试机断开不等同于飞控失联。
 
 ### 启动与调试
+
+运行 `bash taskmgr/ctl health` 或打开 Web 面板查看[整机数据健康](../taskmgr/README.md#整机数据健康)。校时使用[USB 开机校时](../setup/time-sync/README.md)。
 
 笔记本从项目根目录操作。沿用本机私有的 `config/local.env` 中的 `JETSON_HOST`（用户名@USB地址）和 `JETSON_SSH_KEY`。首次使用前核实并保存 USB 主机密钥。Wi-Fi 复用同一主机密钥校验。
 
@@ -25,9 +27,9 @@ Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开�
 
 停止前将 `RUN_ID` 设为状态中的 32 位 run 值。切换 Wi-Fi 时，在命令前加 `TASKMGR_WIFI=板端无线IPv4地址`。Web 转发前先关闭旧隧道。SSH 认证后访问板端用户私有 Unix 套接字，Web 仅监听调试机回环地址。共享调试机上的其他本地用户也可能访问开启的隧道，用完即关闭。
 
-同一时间只运行一个任务。自检持续输出负载与心跳，手动停止。采集任务启动驱动并监视点云和 IMU 的递增时间戳，避免与手工驱动同时运行。15 秒内未就绪或就绪后 3 秒没有健康更新时停止进程组并报告故障。状态页保留最近 40 条事件，按开机后秒数显示。服务重启清空状态，不恢复之前任务。
+同一时间只运行一个任务。自检持续输出负载与心跳，手动停止。采集任务启动驱动并监视点云和 IMU 的递增时间戳，避免与手工驱动同时运行。15 秒内未就绪或就绪后 3 秒没有健康更新时停止进程组并报告故障。状态页保留最近 40 条事件，按开机后秒数显示。服务重启清空内存事件，重新加载已保存的任务脚本并等待新的人工联锁。自检与独立采集不会自行恢复。
 
-重新部署前先停止任务。在笔记本项目根目录执行以下命令，板端需已有 ROS 工作区和雷达配置。安装启用用户级 systemd 服务及 linger，允许用户管理器在无人登录时运行。
+仅在确认飞控已上锁、电调动力已隔离后停止任务并重新部署。安装会重启服务，有已发布脚本时会自动加载。运行定位任务前需完成 [EX3 构建](../Experiment/EX3/README.md)。在笔记本项目根目录执行以下命令，板端需已有 ROS 工作区和雷达配置。安装启用用户级 systemd 服务及 linger，允许用户管理器在无人登录时运行。
 
 ```bash
 source config/local.env
@@ -38,13 +40,13 @@ tar cf - taskmgr | ssh -i "$JETSON_SSH_KEY" "$JETSON_HOST" 'cd ~/uav && tar xmf 
 
 ### 后续验收计划
 
-1. Jetson 在没有调试机连接时冷启动，确认 Taskmgr 进入待命。分别经 Wi-Fi 和 USB 查询状态，切换连接后核对任务编号与进程数量。
+1. Jetson 在没有调试机连接时冷启动，确认 Taskmgr 按脚本是否已发布进入联锁等待或空闲状态。分别经 Wi-Fi 和 USB 查询状态，切换连接后核对任务编号与进程数量。
 2. 以 EX3 验证调度。保持动力断开，先启动 MID-360 驱动，确认点云和 IMU 时间戳连续，再启动 FAST-LIO2。记录静止漂移、已知距离移动误差、回到起点的误差、输出频率、延迟与资源占用。此阶段不向 PX4 注入定位或发送控制目标。
-3. 中断雷达数据，检查 Taskmgr 能报告定位失效。停止任务后确认相关进程退出。EX4 再验证外部里程计接入 PX4。
+3. 中断雷达数据，检查 Taskmgr 能报告定位失效。停止任务后确认相关进程退出。EX4 已验证静态融合，仍需核对已知位移、真实动态定位和人工接管。
 
 ## MID-360 数据采集
 
-当前整机雷达已装未接线。以下流程适用于供电和网络已接通的台架。独立启动前先停止 Taskmgr 的 mid360 任务。
+2026-12-19 整机已接线。独立 ROS 2 原始订阅约 5 秒收到 51 帧点云、1001 条 IMU，旧版 Taskmgr 每路只统计到约 8 Hz。现改用 ROS 2 原始消息订阅，检查时间戳递增和非空点云，整机复测约 10 Hz 和 200 Hz。以下流程适用于供电和网络已接通的台架。独立启动前先停止 Taskmgr 的 mid360 任务。
 
 Jetson 使用 ROS 2 Jazzy、Livox SDK2 和 Livox ROS Driver 2。驱动读取板上的 `config/mid360.json`。该文件保存本机与实物雷达的地址，留在部署设备上。雷达接口的 NetworkManager 连接配置为随网线接入自动激活。
 
@@ -95,6 +97,8 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 原厂 N1 保留时，可用 DJI OSDK 读取遥测并发送飞行控制指令，由 N1 执行闭环控制。DJI 的 M100 设置流程包括通过 Micro-USB 接入 DJI Assistant 2、启用 API Control、匹配串口波特率和核对固件对应的 SDK 版本。M100 遥测使用 Broadcast，其遥控器 F 档允许 SDK 控制。此路径为资料核对，尚未在项目实物上验证。[软件设置](https://developer.dji.com/onboard-sdk/documentation/development-workflow/environment-setup.html) · [固件版本对应表](https://developer.dji.com/onboard-sdk/documentation/appendix/versioning.html) · [遥测](https://developer.dji.com/onboard-sdk/documentation/guides/component-guide-telemetry.html) · [控制权](https://developer.dji.com/onboard-sdk/documentation/guides/component-guide-control-authority.html) · [飞控示例](https://developer.dji.com/onboard-sdk/documentation/sample-doc/flight-control.html)
 
 ## 下视测距接入
+
+2026-12-19 在外设正常供电、动力隔离时将 PX4 原生参数 `SENS_EN_VL53L1X` 设置为 1。重启读回 922 项，仅该项变化。无需 Jetson 发送启动命令，驱动已自动在外部 I²C4 的 0x29 启动，朝下方向 25，Jetson 收到约 16–17 cm。保持 `EKF2_RNG_CTRL=0`。复建时应先确认模块供电及总线正常。当前驱动初始化等待数据就绪缺少超时，异常上电顺序需要额外验证。
 
 2026-12-17 已验证 VL53L1X 手动启动及 MAVLink 读数。约 0.5 m 偶发跳至 1.2 m，需用大靶板排查多区域回波。当前未启用高度融合。
 
@@ -174,14 +178,15 @@ Commander 通过飞控失效处理请求降落，跳过普通等待与接管，�
 
 已部署 [电压保护补丁](../config/lipo6s-protection/px4.patch)。主电池组端电压持续 ≤22.2 V 两秒时至少报低电量，持续 ≤21.6 V 一秒时至少报临界电量。初始阈值按 6S 组端电压设置，分别相当于 3.70 和 3.60 V 的单节平均值。保护与 PX4 原有余量告警并行，取较高等级；`COM_LOW_BAT_ACT=2` 使用 PX4 的 Land 失效动作。无 GPS 场景仍依赖可用的机载估计与 PX4 的下降降级路径。飞控只测组端电压，额定容量和平均单节电压不能代替逐节测量。[PX4 电池保护说明](https://docs.px4.io/v1.17/zh/config/safety#battery-failsafes)
 
-实际参数为 `BAT1_N_CELLS=6`、`BAT1_CAPACITY=5400`、`BAT1_V_EMPTY=3.5`、`BAT1_V_WARN=22.2`、`BAT1_V_LAND=21.6`。因电流输入未校准，`BAT1_A_PER_V=0`，遥测电流零值不用于判断实际负载。MAVLink 电压已经过本机 USB 验证，RadioMaster 在 EdgeTX 的 Telemetry → Discover New 中已确认收到主电池电压。Jetson 可直接订阅由串口所有者转发的 `BATTERY_STATUS`，在项目虚拟环境运行 `config/lipo6s-protection/read_voltage.py udpin:127.0.0.1:14551`，端口与实际 MAVLink 转发配置一致。Jetson 实机链路待接入验收。[EdgeTX 遥测菜单](https://manual.edgetx.org/bw-radios/model-select/telemetry)
+实际参数为 `BAT1_N_CELLS=6`、`BAT1_CAPACITY=5400`、`BAT1_V_EMPTY=3.5`、`BAT1_V_WARN=22.2`、`BAT1_V_LAND=21.6`。因电流输入未校准，`BAT1_A_PER_V=0`，遥测电流零值不用于判断实际负载。MAVLink 电压已经过本机 USB 验证，RadioMaster 在 EdgeTX 的 Telemetry → Discover New 中已确认收到主电池电压。Jetson 可直接订阅由串口所有者转发的 `BATTERY_STATUS`，在项目虚拟环境运行 `config/lipo6s-protection/read_voltage.py udpin:127.0.0.1:14551`，端口与实际 MAVLink 转发配置一致。2026-12-19 Jetson 经 USB 直接收到 BATTERY_STATUS，组端约 23.31 V，转发端口另验。[EdgeTX 遥测菜单](https://manual.edgetx.org/bw-radios/model-select/telemetry)
 
 ### 转入 Jetson 实机控制前的验收
 
-- 当前直连读回确认飞控为 Altitude、已上锁，姿态和本地垂直估计有效，水平位置和速度估计无效。`EKF2_EV_CTRL=0`，实机尚未开启 Jetson 外部定位融合。需要确定定位源、消息帧、时间戳、外参、质量标志和失效检测，然后才验收 Offboard 位置控制。
+- 2026-12-19 飞控重启前后完整比对 922 个参数，只有 `EKF2_EV_CTRL` 从 0 变为 1。沿用定制固件，未修改高度、速度、航向或 GPS 配置。Jetson 经 [EX4](../Experiment/EX4/README.md) 的转换发送水平定位，停发后不能假定位置继续有效。板端 ToF 参与任务高度估计，PX4 未开启测距融合。
+- 本版本 PX4 的 EKF 在静止时也设置 128 位。地面要求状态包含 303 的全部位（姿态、水平与垂直速度、相对水平位置、垂直位置、水平辅助），并排除故障位 1024 和 2048。空中额外拒绝 128。状态 37 和 165 均不能启动。
 - SD 只负责遥控器的模式请求。需要确认 Jetson 软件不会抢占人工档和上锁联锁。实机依次验收 SA/SB/SC、SD 在 Offboard 和 Altitude 间的交接、遥控失联、Jetson 进程停发、USB 拔插及恢复后的行为。失联保护见上文空中失联与迫降。Gazebo 已验证控制和定位的不同断连组合，实机切换仍待验证。
 - 由 Jetson 上单一进程持有 USB 飞控串口，QGC 和远程只读诊断经 MAVLink 转发。验收两端冷启动、Jetson 服务重启、USB 重插、实际供电和端口权限。无卡飞控在 Jetson 断开时缺少现有同链路日志，断连试验需要独立观测通道。
-- 主电池参数已改为 6S 5400 mAh，并启用低压告警与降落。待完成机上实际负载的电压、电流校验及 Jetson 端读数。VL53L1X 的自启动尚未配置，保留只读测距，未使用其数据融合高度。
+- 主电池参数已改为 6S 5400 mAh，并启用低压告警与降落。待完成机上实际负载的电压、电流校验及 Jetson 端读数。VL53L1X 已验证重启自启动，由任务解释器读取测距。
 - 最终装机后验收传感器朝向、姿态与水平、实际载荷下的振动和 Altitude 定高。已有电机顺序、共地及逆顺时针台架记录可作为装机复核基线。
 
 ### 笔记本直连时的 USB 识别
@@ -230,3 +235,9 @@ EX1 的虚拟传感器、Gazebo 电机桥接和自动测试航线只供台架使
 ## EX2 实物电机与雷达数据
 
 [EX2 实验记录](../Experiment/EX2/README.md) 包含受限 PWM 测试固件、启动脚本及输出日志。Jetson 经 USB 控制真实飞控完成 Gazebo 起降。MID-360 经 Jetson 以太网并行收发，点云约 10 Hz，雷达 IMU 约 173 Hz。正式运行等待雷达数据恢复再开始电机测试。
+
+### 机载定位时基和远程调试
+
+Jetson 的 lio、mission 在本机 ROS 发现范围内运行。默认使用 [EX3 连续时钟覆盖层](../Experiment/EX3/README.md)，MAVLink 里程计发送时间也使用固定纪元与单调时钟差。动态过滤实验仅在显式启用时参与配准。不得用时钟修复代替处理真实丢帧、动态遮挡或移动外参误差。
+
+Jetson 的 NetworkManager 只自动连接指定手机热点，保留原配置手动选择。热点密码保存在设备受限配置中。USB 调试与机载雷达以太网独立。跨网调试使用[私网 SSH](../setup/remote/README.md)，飞控串口保持板端独占。

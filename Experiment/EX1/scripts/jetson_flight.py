@@ -29,7 +29,19 @@ last_heartbeat=0.
 state={}
 origin=None
 bench='--motor-bench' in sys.argv[1:]
-gate = (Path.home()/'uav/temp'/sys.argv[2]) if bench and len(sys.argv)>2 else None
+gate = (Path.home()/'uav/temp'/sys.argv[2]) if bench and len(sys.argv)>2 and sys.argv[2]!='--kmgr' else None
+plan = None
+if '--kmgr' in sys.argv:
+    import base64
+    sys.path.insert(0,str(Path.home()/'uav/taskmgr'))
+    from kmgr import parse,bench_check
+    from bench import Gazebo,run
+    encoded,peer = sys.argv[sys.argv.index('--kmgr')+1:]
+    plan = parse(base64.b64decode(encoded,validate=True).decode())
+    bench_check(plan)
+    sim = Gazebo(peer)
+    if not bench:
+        raise RuntimeError('Expected EX2')
 last_pwm=0.
 last_pwm_sample=float("-inf")
 pwm_varied=False
@@ -136,33 +148,39 @@ try:
         if not wait(7,stopped):
             raise RuntimeError('Physical PWM did not start at four 1000 us outputs')
         if gate:
+            if gate.exists():
+                raise RuntimeError('Stale or premature bench confirmation')
             report('waiting_for_power', pulses_us=bench_pwm(state['SERVO_OUTPUT_RAW']))
             if not wait(180,lambda: gate.exists() and stopped()):
                 raise RuntimeError('Timed out waiting for the bench power confirmation')
             gate.unlink()
     origin=location()
     can_land=True
-    report('takeoff')
-    nan=float('nan')
-    command(m.MAV_CMD_NAV_TAKEOFF,0.,0.,0.,nan,nan,nan,nan)
-    wait(.4)
-    command(m.MAV_CMD_COMPONENT_ARM_DISARM,1.)
-    if not wait(14,lambda:armed() and origin[2]-location()[2]>2.0):
-        raise RuntimeError(f'Virtual takeoff timed out at {location()}')
-    if bench:
-        wait(1.5)
-        if not pwm_varied:
-            raise RuntimeError('Did not see four active physical PWM outputs')
+    if plan:
+        nan=float('nan')
+        run(plan,sim,globals())
     else:
-        hold=(origin[0],origin[1],origin[2]-2.5)
-        wait(2,target=hold)
-        command(m.MAV_CMD_DO_SET_MODE,1.,6.)
-        if not wait(5,lambda:(state['HEARTBEAT'].custom_mode>>16)&255==6,target=hold):
-            raise RuntimeError('Offboard mode was not accepted')
-        go('hold',0.,0.,2.5)
-        go('north',2.,0.,2.5)
-        go('east',2.,1.5,2.5)
-        go('return',0.,0.,2.5)
+        report('takeoff')
+        nan=float('nan')
+        command(m.MAV_CMD_NAV_TAKEOFF,0.,0.,0.,nan,nan,nan,nan)
+        wait(.4)
+        command(m.MAV_CMD_COMPONENT_ARM_DISARM,1.)
+        if not wait(14,lambda:armed() and origin[2]-location()[2]>2.0):
+            raise RuntimeError(f'Virtual takeoff timed out at {location()}')
+        if bench:
+            wait(1.5)
+            if not pwm_varied:
+                raise RuntimeError('Did not see four active physical PWM outputs')
+        else:
+            hold=(origin[0],origin[1],origin[2]-2.5)
+            wait(2,target=hold)
+            command(m.MAV_CMD_DO_SET_MODE,1.,6.)
+            if not wait(5,lambda:(state['HEARTBEAT'].custom_mode>>16)&255==6,target=hold):
+                raise RuntimeError('Offboard mode was not accepted')
+            go('hold',0.,0.,2.5)
+            go('north',2.,0.,2.5)
+            go('east',2.,1.5,2.5)
+            go('return',0.,0.,2.5)
     report('land')
     command(m.MAV_CMD_NAV_LAND,0.,0.,0.,nan,nan,nan,0.)
     if not wait(20,lambda: not armed() and
@@ -170,6 +188,8 @@ try:
         raise RuntimeError('Virtual landing or auto-disarm not confirmed')
     if bench and not wait(3,stopped):
         raise RuntimeError('Physical PWM did not return to 1000 us')
+    if plan:
+        report('lock',armed=False)
     report('complete',position=location(),armed=False)
 except BaseException:
     if bench and can_land and armed():

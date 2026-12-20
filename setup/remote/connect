@@ -1,0 +1,37 @@
+#!/bin/bash
+# Select a transport before OpenSSH authenticates. Never replay an SSH command.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source config/local.env
+mode=${TASKMGR_LINK:-auto}
+port=$2
+direct() {
+    local host=$1 kind=$2 route iface
+    [[ -n $host && $host =~ ^[0-9.]+$ ]] || return 1
+    route=$(ip -4 route get "$host" 2>/dev/null) || return 1
+    [[ $route != *" via "* ]] || return 1
+    iface=$(awk 'NR==1{for(i=1;i<=NF;i++)if($i=="dev"){print $(i+1);exit}}' <<<"$route")
+    [[ -n $iface ]] || return 1
+    if [[ $kind == usb ]]; then
+        [[ $(readlink -f "/sys/class/net/$iface/device") == */usb* ]] || return 1
+    else
+        [[ -d /sys/class/net/$iface/wireless ]] || return 1
+    fi
+    nc -z -w 2 "$host" "$port" 2>/dev/null || return 1
+    exec nc "$host" "$port"
+}
+if [[ $mode == auto || $mode == lan ]]; then
+    if [[ -n ${JETSON_WLAN_MAC:-} ]]; then
+        while read -r ip <&3; do
+            direct "$ip" lan || :
+        done 3< <(ip -4 neigh | awk -v mac="$JETSON_WLAN_MAC" 'tolower($5)==tolower(mac) && $NF!="FAILED" {print $1}')
+    fi
+    direct "${JETSON_LAN_IP:-}" lan || :
+    [[ $mode != lan ]] || exit 1
+fi
+if [[ $mode == auto || $mode == usb ]]; then
+    direct "${JETSON_HOST#*@}" usb || :
+    [[ $mode != usb ]] || exit 1
+fi
+[[ $mode == auto || $mode == tailscale ]] || exit 2
+exec ./setup/remote/ts nc "$1" "$port"

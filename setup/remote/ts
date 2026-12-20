@@ -1,0 +1,3 @@
+#!/bin/bash
+set -euo pipefail
+exec "$HOME/.local/opt/kamome-tailscale/usr/bin/tailscale" --socket="$XDG_RUNTIME_DIR/kamome-tailscale/tailscaled.sock" "$@"

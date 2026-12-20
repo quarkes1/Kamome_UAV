@@ -6,13 +6,20 @@ small{color:#71daca;letter-spacing:2px}h1{font-size:38px;margin:6px 0 28px}
 section{border:1px solid #324658;background:#182634;padding:24px;border-radius:14px}
 strong{font-size:22px;color:#80e0cf}button{background:#83dfcd;color:#102031;border:none;border-radius:7px;padding:12px 18px;font-weight:bold;margin:5px 6px 5px 0;cursor:pointer}
 button:disabled{opacity:.4;cursor:default}#stop{background:#ffb299}pre,p{overflow-wrap:anywhere;white-space:pre-wrap;color:#bbccda}pre{line-height:1.9}
+#devices{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+article{padding:14px;background:#182634;border-radius:9px;border-left:3px solid #6d8499}
+article.ok{border-color:#71daca}article.warn,article.busy{border-color:#ffb974;color:#ffd7a0}
+article div{font-size:14px;color:#c5d6e4}#updated{font-size:14px}
 </style>
-<small>JETSON ORIN NANO / UAV</small><h1>Taskmgr</h1>
+<small>JETSON ORIN NANO / KAMOME</small><h1>Taskmgr</h1>
 <section><strong id="state">正在连接</strong><p id="info"></p>
-<button disabled id="check">系统自检</button><button disabled id="mid360">采集 MID-360</button><button disabled id="stop">停止任务</button></section>
+<button disabled id="check">系统自检</button><button disabled id="mid360">采集 MID-360</button><button disabled id="lio">独立定位 EX3</button><button disabled id="stop">停止任务</button></section>
+<h3>设备数据</h3><p id="updated">采样中 · 只读检查会短暂占用飞控串口</p>
+<div id="devices"></div>
+<p>颜色表示数据接收情况。飞行许可、定位有效性及电机实际转速需另行确认。</p>
 <h3>调度日志</h3><pre id="events"></pre>
 <script>
-const el=id=>document.getElementById(id), ids=['check','mid360','stop'];
+const el=id=>document.getElementById(id), ids=['check','mid360','lio','stop'];
 let run,busy=false;
 async function sync(action){
  if(busy)return;
@@ -23,12 +30,26 @@ async function sync(action){
  const s=await r.json();
  run=s.run;
  el('state').textContent=({idle:'待命',starting:'启动中',running:'运行中',failed:'故障'})[s.state];
- el('info').textContent=[s.pid&&s.task+' · PID '+s.pid,s.error||s.detail,s.run&&'最近任务 ID  '+s.run].filter(Boolean).join('\n');
+ el('info').textContent=[s.mission_saved&&'已保存开机任务',s.pid&&s.task+' · PID '+s.pid,s.error||s.detail,s.run&&'最近任务 ID  '+s.run].filter(Boolean).join('\n');
  el('events').textContent=s.events.reverse().join('\n');
  ids.forEach(id=>el(id).disabled=id==='stop'?!s.pid:!!s.pid);
  }catch(e){el('state').textContent='请求失败，正在重新查询';ids.forEach(id=>el(id).disabled=true)}
  finally{busy=false}
 }
 ids.forEach(id=>el(id).onclick=()=>sync(id==='stop'?'/stop/'+run:'/start/'+id));
+async function health(){
+ try{
+  const r=await fetch('/health',{signal:AbortSignal.timeout(9000)});
+  if(!r.ok)throw Error(r.status);
+  const rows=await r.json();
+  el('devices').replaceChildren(...Object.entries(rows).map(([name,x])=>{
+   const item=document.createElement('article'),value=document.createElement('div');
+   item.className=x.state;item.textContent=name;value.textContent=x.detail;item.append(value);return item;
+  }));
+  el('updated').textContent='接收于 '+new Date().toLocaleTimeString()+' · 采样期间短暂占用飞控串口';
+ }catch(e){el('devices').replaceChildren();el('updated').textContent='数据过期，请检查连接'}
+ finally{setTimeout(health,1800)}
+}
+health();
 sync();setInterval(()=>sync(),1500);
 </script></html>

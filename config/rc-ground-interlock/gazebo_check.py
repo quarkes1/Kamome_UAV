@@ -25,6 +25,7 @@ started = time.monotonic()
 rc_enabled = False
 vision_enabled = True
 goal = None
+landed_state = None
 switches = [1000] * 5
 trace = []
 
@@ -61,7 +62,10 @@ def step():
     if vision_enabled and pose and now - pose[3] < 0.3:
         link.mav.vision_position_estimate_send(int(time.time() * 1e6), *pose[:3], 0, 0, 0,
                                                [0.01] * 21, 0)
-    if goal is not None:
+    if goal == "ground":
+        link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                    0xDC7, *([0.0] * 11))
+    elif goal is not None:
         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
                                                     0xDF8, *goal, *([0.0] * 8))
     while (msg := link.recv_match()) is not None:
@@ -74,6 +78,9 @@ def step():
                 last_mode = mode()
                 trace.append(last_mode)
                 log(f"armed/main/sub={last_mode}, Gazebo height={height()}")
+        elif kind == "EXTENDED_SYS_STATE":
+            global landed_state
+            landed_state = msg.landed_state
         elif kind == "LOCAL_POSITION_NED":
             local = (msg.x, msg.y, msg.z)
         elif kind == "COMMAND_ACK":

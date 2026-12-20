@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bridge hardware MAVLink to Gazebo; phase A mirrors only real IMU attitude."""
 import csv
+import struct
 import math
 import os
 import select
@@ -164,6 +165,9 @@ with open('attitude.csv','w',newline='',buffering=1) as af, open('trajectory.csv
                 if 'pose' in latest:
                     _,pose=latest['pose']
                     p,o=pose.position,pose.orientation
+                    if '--kmgr' in sys.argv and 'imu' in latest and now-min(latest['pose'][0],latest['imu'][0])<.15:
+                        az=latest['imu'][1].linear_acceleration.z-9.8
+                        udp.sendto(struct.pack('!5d',now,p.x,p.y,p.z,az),(jetson_ip,14623))
                     position.writerow([round(elapsed,4),p.x,p.y,p.z,o.w,o.x,o.y,o.z])
                 next_pose=now+.05
             if now>=next_stats:

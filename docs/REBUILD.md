@@ -42,6 +42,8 @@ ros2 interface show livox_ros_driver2/msg/CustomMsg
 
 按 [Taskmgr 部署与自检](../taskmgr/README.md) 安装用户服务，先用 check 验证启停。新设备首次 SSH 连接应通过可信渠道核对主机指纹。两端用 `git rev-parse HEAD` 对比版本。
 
+先按[校时说明](../setup/time-sync/README.md)确认时钟来源。飞控参数复建另见[下视测距接入](SOFTWARE.md#下视测距接入)。
+
 ### 传感器
 
 - 将 MID-360 与 Jetson 的独立有线网口直连。为 Jetson 该网口设置和实物雷达同子网的静态 IPv4，且该连接不设默认路由。运行 `python3 setup/mid360-config.py <Jetson雷达口IP> <雷达IP>` 生成本地 `config/mid360.json`。用 [软件文档](SOFTWARE.md#mid-360-数据采集) 中的命令启动驱动。开发机可用 `./livoxviewer2/Viewer2_2.6.2_Linux/JetsonPreview.sh --check` 验收收到有效点云。
@@ -53,3 +55,7 @@ ros2 interface show livox_ros_driver2/msg/CustomMsg
 每块飞控的原厂 Flash、完整参数、DFU 枚举记录、运行日志由操作方保管。EX1 恢复脚本读取其本地 `logs/20261130-firmware/`，EX2 读取其本地 `logs/preflight/`，包括 `original-flash.sha256`、`original-parameters.json` 和 `dfu-layout.log`。须恢复时，按校验记录中的相对路径准备开发机镜像，在 Jetson 的 `~/uav/temp/ex1-dfu/` 或 `~/uav/temp/ex2-dfu/` 准备一致的 `original-a.bin`。恢复脚本使用 Jetson 系统安装的 `dfu-util`，需要事先验证对应板号、Flash 校验和 DFU 访问权限。用各实验的构建脚本生成测试镜像。
 
 公共仓库保存源码、可复建配置和部署入口。原厂 Flash、现场专用配置、安装包、虚拟环境、构建产物及台架原始日志保留在设备或独立备份中。历史文档中提到的 `TRASH/` 和实验日志路径供持有原机资料的团队成员查阅。
+
+### 定位与跨网调试
+
+完成 ROS 驱动安装后按 [EX3](../Experiment/EX3/README.md) 构建 lio_ws 与 lidar_clock_ws。前者提供定位，后者为未硬件授时的 Livox 设备提供连续时基。两者都是板端 lio、mission 的运行依赖。可选动态过滤器在独立 lio_filter_ws 构建。跨网调试见[远程连接](../setup/remote/README.md)。

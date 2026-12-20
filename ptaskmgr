@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+import argparse
+import os
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root/'taskmgr'))
+from kmgr import parse,bench_check
+from virtual import simulate
+
+p = argparse.ArgumentParser()
+p.add_argument('file',type=Path)
+p.add_argument('-y',action='store_true',help='只跳过拆桨提示，保留动力确认')
+backend = p.add_mutually_exclusive_group()
+backend.add_argument('--lio-sitl',action='store_true',help='Gazebo + Jetson FAST-LIO2 + SITL')
+backend.add_argument('--sitl',action='store_true',help='本机 PX4 + Gazebo，无实物')
+backend.add_argument('--model',action='store_true',help='纯软件，无设备访问')
+backend.add_argument('--unpowered',action='store_true',help='EX2 电调断电预演')
+args = p.parse_args()
+if args.file.suffix != '.kmgr':
+    p.error('需要 .kmgr 文件')
+try:
+    with args.file.open('rb') as f:
+        plan = parse(f.read(4097).decode())
+    if not args.model and not args.sitl and not args.lio_sitl:
+        bench_check(plan)
+except (ValueError,OSError) as exc:
+    p.error(str(exc))
+if args.sitl or args.lio_sitl:
+    os.environ['KAMOME_LIO_SIM']='1' if args.lio_sitl else '0'
+    os.environ['LINK_CASE']='kmgr'
+    os.execvp('bash',['bash',str(root/'config/rc-ground-interlock/run-gazebo.sh'),str(args.file.resolve())])
+if args.model:
+    import json
+    print(json.dumps(simulate(plan)))
+    sys.exit()
+if not args.y and (not sys.stdin.isatty() or input('实物电机可能转动！拆除全部桨叶、固定机架、电调先断电并备好独立断电。输入 PROPS OFF 确认：') != 'PROPS OFF'):
+    sys.exit('已取消')
+entry = root/'Experiment/EX2/scripts/start_ex2.sh'
+os.execv(entry,[str(entry),'unpowered' if args.unpowered else 'powered','--no-qgc','--no-gui','--kmgr',str(args.file.resolve())])
