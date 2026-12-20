@@ -5,12 +5,12 @@
 ## 本机与 Orin 的分工
 
 - 笔记本的 `~/uav` 用于 PX4 SITL、Gazebo、QGroundControl 和本机诊断。启动仿真时，先执行 `source ~/uav/.venv-px4/bin/activate`，进入 `~/uav/third_party/PX4-Autopilot` 后运行 `make px4_sitl gz_x500`。QGroundControl 位于 `downloads/QGroundControl-x86_64.AppImage`。
-- Orin Nano 的 `~/uav` 用于板上算法与通信开发。通过 USB 登录本地配置的 Jetson SSH 目标后，执行 `source ~/uav/ros_ws/install/setup.bash` 和 `source ~/uav/.venv/bin/activate`。Livox SDK2 源码在 `third_party/Livox-SDK2/`，ROS 驱动源码在 `ros_ws/src/livox_ros_driver2/`。
+- Orin Nano 的 `~/uav` 用于板上算法与通信开发。按 [SSH 选路](setup/remote/README.md) 登录 Jetson 后，执行 `source ~/uav/ros_ws/install/setup.bash` 和 `source ~/uav/.venv/bin/activate`。Livox SDK2 源码在 `third_party/Livox-SDK2/`，ROS 驱动源码在 `ros_ws/src/livox_ros_driver2/`。
 - 板上软件验收可检查 CUDA、MAVLink 软件回环、ROS 2 本地消息和 Livox 驱动加载。Jetson 与 NxtPX4 V2 使用 USB MAVLink，按软件文档核对 CDC ACM 串口。项目接线统一为飞控 PCB 丝印 CH5–CH8 对应 DJI M1–M4。QGC 的 MAIN 是逻辑输出号。项目已将飞控控制分配中的 Motor 1–4 排成 DJI M1–M4 顺序。调整编号时连同位置、转向和输出功能一起核对。写入 PWM 参数或更新固件前核对 [硬件文档的实测映射](docs/HARDWARE.md#nxtpx4-v2-与-m100-的输出映射)。MID-360 接入后验收实际点云。K230 下视相机的取流配置见软件文档。
 
 ## 环境复建与版本控制
 
-- 两端按 [环境复建手册](docs/REBUILD.md) 从同一提交搭建。更新第三方依赖时同步维护 `setup/versions.env`。现场地址、SSH 密钥、实物 Flash、厂商安装包、生成目录和原始日志保留在各自设备。
+- 两端按 [环境复建手册](docs/REBUILD.md) 从同一提交搭建。更新第三方依赖时同步维护 `setup/versions.env`。现场地址、SSH 密钥、实物 Flash、厂商安装包、生成目录和原始日志保留在各自设备。经整理的公开验收证据放在仓库 `logs/`。
 
 ## 交付前同步文档
 

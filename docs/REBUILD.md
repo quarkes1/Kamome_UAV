@@ -48,7 +48,7 @@ ros2 interface show livox_ros_driver2/msg/CustomMsg
 
 - 将 MID-360 与 Jetson 的独立有线网口直连。为 Jetson 该网口设置和实物雷达同子网的静态 IPv4，且该连接不设默认路由。运行 `python3 setup/mid360-config.py <Jetson雷达口IP> <雷达IP>` 生成本地 `config/mid360.json`。用 [软件文档](SOFTWARE.md#mid-360-数据采集) 中的命令启动驱动。开发机可用 `./livoxviewer2/Viewer2_2.6.2_Linux/JetsonPreview.sh --check` 验收收到有效点云。
 - 若接入 K230，在 Jetson 执行 `bash setup/install-camera.sh`。一块 CanMV 时自动识别稳定设备名，多块时用接收脚本的 `--device` 指定。用 `curl -f http://127.0.0.1:8766/snapshot.jpg --output /tmp/k230-check.jpg` 验收。实时图像地址及本机 SSH 转发见 [K230 下视 USB 图像](SOFTWARE.md#k230-下视-usb-图像)。相机固件使用已验证的 Yahboom CanMV 1.8，摄像采集脚本由 Jetson 下发。
-- 飞控正常 USB 模式用 `ls -l /dev/serial/by-id/` 识别 NxtPX4 串口。可用 `./Experiment/EX1/scripts/start_ex1.sh attitude` 验证实物姿态和同链路雷达数据。
+- 飞控正常 USB 模式用 `ls -l /dev/serial/by-id/` 识别 NxtPX4 串口。整机用 `./kamome health` 查看飞控和雷达状态。独立姿态台架需要释放设备并按 [EX1 条件](../Experiment/EX1/README.md)操作。
 
 ## 实物备份与实验恢复
 
@@ -57,5 +57,7 @@ ros2 interface show livox_ros_driver2/msg/CustomMsg
 公共仓库保存源码、可复建配置和部署入口。原厂 Flash、现场专用配置、安装包、虚拟环境、构建产物及台架原始日志保留在设备或独立备份中。历史文档中提到的 `TRASH/` 和实验日志路径供持有原机资料的团队成员查阅。
 
 ### 定位与跨网调试
+
+复建现行实机流程时核对 [Kamome 开发基线](../missions/BASELINE.md) 的文件与任务版本，配置机载 `flight` 后按 [操作说明](../README.md#操作) 验收。安装默认 `bench`，切换方式见[机载测试配置](../missions/README.md#机载测试配置)。
 
 完成 ROS 驱动安装后按 [EX3](../Experiment/EX3/README.md) 构建 lio_ws 与 lidar_clock_ws。前者提供定位，后者为未硬件授时的 Livox 设备提供连续时基。两者都是板端 lio、mission 的运行依赖。可选动态过滤器在独立 lio_filter_ws 构建。跨网调试见[远程连接](../setup/remote/README.md)。

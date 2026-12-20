@@ -41,7 +41,7 @@ lock
 
 ## 机载测试配置
 
-`./kamome status` 中 `profile=bench` 为默认零速度台架配置，使用真实传感器和真实飞控。任务已加载时状态为 mission，检查 detail 确认是否等待 SA。SD 交接后最多发送 10 秒零速度，SD 拨低提前结束，等待上锁复位。禁止爬升位置目标和降落命令。电机会实际响应飞控，零速度并非零推力。四路 PWM 仅表示命令，不能证明转速。
+`./kamome status` 中 `profile=bench` 为默认零速度台架配置，使用真实传感器和真实飞控。任务已加载时 `task` 为 `mission`，检查 detail 确认是否等待 SA。SD 交接后最多发送 10 秒零速度，SD 拨低提前结束，等待上锁复位。禁止爬升位置目标和降落命令。电机会实际响应飞控，零速度并非零推力。四路 PWM 仅表示命令，不能证明转速。
 
 在 bench 中，若地面联锁有效且 SD 在 Offboard 确认前回低，程序取消交接，停止发送目标并继续记录遥测，直至确认上锁和开关复位。此处理仅适用于台架。
 
@@ -49,7 +49,7 @@ lock
 
 排查交接停转时，核对 `BENCH` 日志中的 CH5（SA）和 CH8（SD）。SA 须保持高位，等待 Taskmgr 显示「允许 SD 低→高」后，SD 才能单独从低变高。2 秒从 Taskmgr 确认已解锁并开始预发送时计起。预发送开始后若 SD 提前拨高，任务不会启动。地面条件持续有效时，Taskmgr 最多维持 4 秒零速度，等待 SD 回低和人工档确认。恢复后重新预发送满 2 秒，须再次看到允许提示并重新拨高 SD。超时或联锁失效即停止发送，需上锁复位。尚未收到解锁心跳时没有此恢复窗口。若 CH5 变低，地面飞控会重新上锁。日志按接收时间记录遥控档位、心跳状态、四路 PWM 跨越 1001、1125、1150、1200 µs 的变化及超过 200 ms 的 PWM 接收间隔。采样之间的波形仍需独立测量。
 
-台架配置跨重启保留。`profile=flight` 才会执行真实爬升，须在动力隔离下单独配置并验收。装桨、重新上电和重新发布脚本均不会从 bench 切到 flight。
+机载配置跨重启保留。`profile=flight` 才会执行真实爬升，须在动力隔离下单独配置并验收。在飞控上锁且电调动力隔离时，通过 SSH 登录 Jetson。将 `~/.config/systemd/user/taskmgr.service.d/profile.conf` 中 `[Service]` 下的 `Environment=KAMOME_MISSION_PROFILE=bench` 改为 `Environment=KAMOME_MISSION_PROFILE=flight`。切回台架时改为 `bench`。在 Jetson 执行 `systemctl --user daemon-reload` 和 `systemctl --user restart taskmgr`。回到调试机用 `./kamome status` 核对 `profile`。
 
 ### 任务失败后的遥控恢复
 

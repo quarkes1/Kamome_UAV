@@ -1,6 +1,6 @@
 # Taskmgr
 
-Taskmgr 是 KAMOME 唯一的上层任务调度中心。Jetson 用户服务开机加载已发布的[任务脚本](../missions/README.md)，无脚本时待命，当前每次运行一个任务。调试机通过 SSH 访问用户私有套接字。
+Taskmgr 是 KAMOME 唯一的上层任务调度中心。Jetson 用户服务开机加载已发布的[任务脚本](../missions/README.md)。无脚本时空闲，有失败标记时暂停。每次运行一个任务。调试机通过 SSH 访问用户私有套接字。
 
 ## 部署
 
@@ -31,11 +31,11 @@ bash taskmgr/ctl stop "$RUN_ID"
 bash taskmgr/ctl status
 ```
 
-确认返回 `idle`。旧编号不能停止新的任务。若出现错误，查看状态中的 `error`、`events` 和 Jetson 上的 `journalctl --user -u taskmgr.service -n 50`。
+确认返回 `idle`。旧编号不能停止新的任务。若出现错误，查看状态中的 `error`、`events`，并在 Jetson 执行 `sudo -n journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -n 50`。
 
 ## 其他入口
 
-- `bash taskmgr/ctl web` 建立本机隧道，用浏览器打开 http://127.0.0.1:8765/ 。Ctrl+C 关闭隧道，任务仍须显式停止。
+- `bash taskmgr/ctl web` 建立本机隧道，用浏览器打开 http://127.0.0.1:8765/ 。Ctrl+C 关闭隧道，机载任务继续按原状态运行。
 - `TASKMGR_WIFI="$JETSON_WIFI_IP" bash taskmgr/ctl status` 使用事先设置的板端无线地址，沿用 USB 主机密钥校验。
 - `bash taskmgr/ctl start mid360` 需要先完成[雷达接线与配置](../docs/SOFTWARE.md#mid-360-数据采集)。检查点云和 IMU 时间戳持续更新，再按本次 run 值停止。不要同时启动独立驱动。
 

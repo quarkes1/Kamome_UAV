@@ -4,11 +4,11 @@
 
 ## Taskmgr
 
-Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。首版已部署，支持系统自检和 MID-360 采集。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位与 [Offboard 自动起降](../logs/261210/README.md)。视觉与规划尚未接入。
+Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。已部署系统自检、MID-360 采集与自动任务。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位与 [Offboard 自动起降](../logs/261210/README.md)。视觉与规划尚未接入。
 
 - **进程调度**。Taskmgr 按任务依赖启动和停止驱动、定位、视觉、规划及飞控通信进程。ROS 2 负责节点间通信。Taskmgr 根据数据是否持续更新判断模块就绪，同时记录进程退出和数据超时的原因。
 - **控制调度**。Taskmgr 管理任务状态和控制权，同一时刻只允许一个任务向 Offboard 接口提交控制目标。PX4 保留实时飞控、遥控联锁和失联保护。开机或服务重启后加载已发布脚本并等待人工触发。存在失败标记时保持暂停。
-- **调试入口**。调试机通过 Wi-Fi 或 USB 直连网络访问同一个 Taskmgr 实例，查看任务状态、模块健康和日志，经认证后请求启停任务。两条链路共用任务状态，重连不重复启动。Jetson 与 PX4 之间的 USB MAVLink 链路独立，调试机断开不等同于飞控失联。
+- **调试入口**。调试机经 SSH 访问同一个 Taskmgr 实例，查看状态、健康与日志，并请求启停。首选同网 Wi-Fi，其次 USB，跨网使用 Tailscale。重连不重复启动。Jetson 与 PX4 之间的 USB MAVLink 链路独立，调试机断开不等同于飞控失联。
 
 ### 启动与调试
 
@@ -19,13 +19,14 @@ Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开�
 ```bash
 ./taskmgr/ctl web
 # 在浏览器打开 http://127.0.0.1:8765/ ，Ctrl+C 关闭转发
-./taskmgr/ctl status
+./kamome watch
+./kamome status
 ./taskmgr/ctl start check
 ./taskmgr/ctl stop "$RUN_ID"
 ./taskmgr/ctl start mid360
 ```
 
-停止前将 `RUN_ID` 设为状态中的 32 位 run 值。切换 Wi-Fi 时，在命令前加 `TASKMGR_WIFI=板端无线IPv4地址`。Web 转发前先关闭旧隧道。SSH 认证后访问板端用户私有 Unix 套接字，Web 仅监听调试机回环地址。共享调试机上的其他本地用户也可能访问开启的隧道，用完即关闭。
+启动自检或独立采集前确认 Taskmgr 空闲。停止前将 `RUN_ID` 设为状态中的 32 位 run 值。强制局域网时使用 `TASKMGR_LINK=lan ./kamome status`，先配置 [SSH 选路](../setup/remote/README.md)。Web 转发前先关闭旧隧道。SSH 认证后访问板端用户私有 Unix 套接字，Web 仅监听调试机回环地址。共享调试机上的其他本地用户也可能访问开启的隧道，用完即关闭。
 
 同一时间只运行一个任务。自检持续输出负载与心跳，手动停止。采集任务启动驱动并监视点云和 IMU 的递增时间戳，避免与手工驱动同时运行。15 秒内未就绪或就绪后 3 秒没有健康更新时停止进程组并报告故障。状态页保留最近 40 条事件，按开机后秒数显示。服务重启清空内存事件。无失败标记时加载任务并等待人工联锁，有失败标记时等待复位。自检与独立采集不会自行恢复。
 
@@ -67,7 +68,7 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 
 - `/livox/lidar` 发布 `livox_ros_driver2/msg/CustomMsg`，台架测得约 10 Hz。抽样帧约含 2 万点，实际点数与消息字段一致。
 - `/livox/imu` 发布 `sensor_msgs/msg/Imu`，单独订阅测得约 200 Hz。当前版本驱动将原始加速度直接写入消息，实测静止模长约为 1 g。需要 SI 单位的下游节点应将加速度乘以 9.80665。角速度为 rad/s。[Livox MID-360 通信协议](https://github.com/Livox-SDK/livox_wiki_en/blob/master/source/tutorials/new_product/mid360/livox_eth_protocol_mid360.md)
-- 本次验证覆盖网口收包和 ROS 话题发布。时间同步和机体外参仍待验证。
+- 已验证网口收包、ROS 话题和板端连续时基。跨传感器时间对齐及杆臂仍需定量核对。
 
 ## 笔记本 WebViewer
 
@@ -92,9 +93,9 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 - 部署文件在 `config/k230-camera/`。将该目录放在 Jetson 的 `~/uav/config/`，运行 `bash setup/install-camera.sh` 按实际用户及检出路径安装 systemd 服务。用 `journalctl -u k230-camera.service` 查看接收状态。CanMV IDE 与接收服务共用串口，需切换到 IDE 时可先停止服务。[CanMV 图像接口](https://www.kendryte.com/k230_canmv/en/main/userguide/how_to_use_ide.html)
 
 - 笔记本已验证 USB 枚举为 CanMV CDC ACM，稳定设备名含 `Kendryte_CanMV`。当前固件通过 CanMV 帧缓冲传图，Jetson 端从上述 MJPEG 地址读图。
-- 2026-12-13 验证 K230 与 Jetson 直连。首次只读收到多条 `STREAM_FPS` 文本，板端报告约 28.2–28.3 FPS。随后 Jetson 发送 CanMV 查询并读回板型和协议版本响应。当前程序在预览探测中返回空帧缓冲，未取得图像，后续串口监听窗口也未再收到帧率文本。持续业务收包和 AprilTag 输出仍待用配套脚本验证。
+- 2026-12-13 旧预览诊断曾返回空帧缓冲。部署上方的 USB MJPEG 采集后已获得实拍图像，整机取流约 30 FPS。任务内的 AprilTag 和视觉定位仍待验证。
 - 板端可识别 AprilTag、颜色和其他目标。Yahboom 的 Jetson AprilTag 例程使用 USB 转 TTL，波特率 115200，发送像素边界框、标签 ID 和图像内旋转角。要用于米制相对定位，需用已知标签尺寸及实际采图分辨率下的内参标定，获取角点或经验证的相对位姿，再根据相机安装外参转换到机体坐标系。[Jetson 串口例程](https://www.yahboom.net/study/K230/15099/) · [AprilTag 板端例程](https://www.yahboom.net/study/K230/15018/)
-- 若 Jetson 需要连续图像做算法，可测试厂商的 Wi-Fi RTSP 例程，实测帧率、端到端延迟和掉帧。板端 UART 结果、本机图像及 Jetson 取流仍待验证。[RTSP 例程](https://www.yahboom.net/study/K230/15065/)
+- Wi-Fi RTSP 为可选取流方案，帧率和端到端延迟待测。现行 Jetson 取流用上方的 USB MJPEG。[RTSP 例程](https://www.yahboom.net/study/K230/15065/)
 
 ## 原厂 N1 与 DJI Onboard SDK 参考
 
@@ -190,7 +191,7 @@ Commander 通过飞控失效处理请求降落，跳过普通等待与接管，�
 - 本版本 PX4 的 EKF 在静止时也设置 128 位。地面要求状态包含 303 的全部位（姿态、水平与垂直速度、相对水平位置、垂直位置、水平辅助），并排除故障位 1024 和 2048。静止位 128 可以与有效水平辅助同时出现。状态 37 和 165 均不能启动。
 - SD 只负责遥控器的模式请求。需要确认 Jetson 软件不会抢占人工档和上锁联锁。实机依次验收 SA/SB/SC、SD 在 Offboard 和 Altitude 间的交接、遥控失联、Jetson 进程停发、USB 拔插及恢复后的行为。失联保护见上文空中失联与迫降。实机正常自动起降已验证，空中失联仍待独立验收。
 - 由 Jetson 上单一进程持有 USB 飞控串口，QGC 和远程只读诊断经 MAVLink 转发。验收两端冷启动、Jetson 服务重启、USB 重插、实际供电和端口权限。无卡飞控在 Jetson 断开时缺少现有同链路日志，断连试验需要独立观测通道。
-- 主电池参数已改为 6S 5400 mAh，并启用低压告警与降落。待完成机上实际负载的电压、电流校验及 Jetson 端读数。VL53L1X 已验证重启自启动，由任务解释器读取测距。
+- 主电池参数已改为 6S 5400 mAh，并启用低压告警与降落。待完成飞控电压与独立仪表的带载对照及电流校准。VL53L1X 已验证重启自启动，由任务解释器读取测距。
 - 最终装机后验收传感器朝向、姿态与水平、实际载荷下的振动和 Altitude 定高。已有电机顺序、共地及逆顺时针台架记录可作为装机复核基线。
 
 ### 笔记本直连时的 USB 识别
