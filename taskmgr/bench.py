@@ -64,7 +64,8 @@ def run(plan, sim, api):
         cloud,az,tof,camera = sim.sample()
         if not cloud or not camera:
             raise RuntimeError('Simulated sensor stream missing')
-        ref = vertical.step(now,origin[2]-api['location']()[2],tof-.16,az)
+        ref = vertical.step(now, origin[2]-api['location']()[2], tof-.16, az,
+                            velocity_up=-state['LOCAL_POSITION_NED'].vz)
         target = (origin[0],origin[1],origin[2]-ref)
         if phase != vertical.phase:
             phase = vertical.phase

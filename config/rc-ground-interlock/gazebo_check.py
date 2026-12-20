@@ -16,7 +16,7 @@ node = Node()
 pose = None
 base_z = None
 heartbeat = None
-local = None
+local = local_vz = None
 ack = None
 last_mode = None
 last_gcs = 0.0
@@ -51,7 +51,7 @@ def mode():
 
 
 def step():
-    global heartbeat, local, ack, last_mode, last_gcs, last_status
+    global heartbeat, local, local_vz, ack, last_mode, last_gcs, last_status
     now = time.monotonic()
     if now - last_gcs > 0.8:
         link.mav.heartbeat_send(m.MAV_TYPE_GCS, m.MAV_AUTOPILOT_INVALID, 0, 0, m.MAV_STATE_ACTIVE)
@@ -83,6 +83,7 @@ def step():
             landed_state = msg.landed_state
         elif kind == "LOCAL_POSITION_NED":
             local = (msg.x, msg.y, msg.z)
+            local_vz = msg.vz
         elif kind == "COMMAND_ACK":
             ack = msg
         elif kind == "STATUSTEXT" and msg.text != last_status:

@@ -85,6 +85,9 @@ def run(plan, inspect=False, observe=False, dry=False):
     origin = controller = landing = edge = None
     reason = '等待数据'
     bench_done = False
+    if dry:
+        from bench_trace import BenchTrace, cancelled_before_ack
+        trace = BenchTrace()
     baseline = []
     last_cloud = None
     limits = {'HEARTBEAT':1.6,'RC_CHANNELS':.28,'EXTENDED_SYS_STATE':.8,
@@ -107,7 +110,25 @@ def run(plan, inspect=False, observe=False, dry=False):
             raise RuntimeError('禁止降落命令')
         nan=float('nan')
         c.mav.command_long_send(1,1,m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
+    voltage_log = height_log = None
     try:
+        if not (inspect or observe):
+            try:
+                log_dir = Path.home() / '.local/state/kamome/voltage'
+                log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                voltage_log = (log_dir / f'{time.time_ns()}-{os.getpid()}.csv').open('x', buffering=1)
+                voltage_log.write('unix_s,monotonic_s,id,millivolts,charge_state,mode,armed,phase,pwm5_us,pwm6_us,pwm7_us,pwm8_us,pwm_age_s,current_cA\n')
+            except OSError as exc:
+                print(f'无法打开电压记录：{exc}', flush=True)
+            if not dry:
+                try:
+                    height_dir = Path.home() / '.local/state/kamome/height'
+                    height_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    height_log = (height_dir / f'{time.time_ns()}-{os.getpid()}.csv').open('x', buffering=1)
+                    height_log.write('monotonic_s,phase,target_m,px4_up_m,tof_raw_cm,tof_up_m,control_up_m,'
+                                     'control_v_mps,px4_vz_mps,tof_age_s,stable_since,hold_since\n')
+                except OSError as exc:
+                    print(f'无法打开定高记录：{exc}', flush=True)
         while True:
             rclpy.spin_once(node,timeout_sec=.002)
             for _ in range(80):
@@ -119,6 +140,26 @@ def run(plan, inspect=False, observe=False, dry=False):
                 key=x.get_type()
                 if key == 'DISTANCE_SENSOR' and x.orientation!=25:
                     continue
+                if dry:
+                    event = trace.sample(clock(), key, x)
+                    if event:
+                        print(event, flush=True)
+                if key == 'BATTERY_STATUS' and voltage_log is not None:
+                    heartbeat = data.get('HEARTBEAT')
+                    sample_mode = heartbeat.custom_mode >> 16 if heartbeat else ''
+                    sample_armed = int(bool(heartbeat.base_mode & 128)) if heartbeat else ''
+                    phase = controller.phase if controller else 'waiting'
+                    pwm = data.get('pwm')
+                    pwm_age = f'{clock()-seen["pwm"]:.3f}' if pwm is not None else ''
+                    pwm_columns = ','.join(map(str, pwm)) if pwm is not None else ',,,'
+                    try:
+                        voltage_log.write(f'{time.time():.3f},{clock():.3f},{x.id},{x.voltages[0]},'
+                                          f'{x.charge_state},{sample_mode},{sample_armed},{phase},'
+                                          f'{pwm_columns},{pwm_age},{x.current_battery}\n')
+                    except OSError as exc:
+                        print(f'电压记录写入失败：{exc}', flush=True)
+                        voltage_log.close()
+                        voltage_log = None
                 if key=='STATUSTEXT':
                     print('PX4',x.text,flush=True)
                 if key=='SERVO_OUTPUT_RAW' and x.port==0:
@@ -133,6 +174,9 @@ def run(plan, inspect=False, observe=False, dry=False):
             tick=now+.05
             if now>=status:
                 detail=reason
+                if dry:
+                    pwm = data['pwm'] if fresh('pwm',.6) else '未知'
+                    detail+=f' · 台架零速度 · PWM={pwm}'
                 if fresh('HEARTBEAT',1.6):
                     detail+=f' · mode={data["HEARTBEAT"].custom_mode>>16} · '+('已解锁' if data['HEARTBEAT'].base_mode&128 else '已上锁')
                 if fresh('EXTENDED_SYS_STATE',.8):
@@ -151,9 +195,6 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if fresh('RC_CHANNELS',.28):
                     rx=data['RC_CHANNELS']
                     detail+=f' · SA/SD {rx.chan5_raw}/{rx.chan8_raw}'
-                if dry:
-                    pwm = data['pwm'] if fresh('pwm',.6) else '未知'
-                    detail=f'台架零速度 · PWM={pwm} · '+detail
                 print('READY '+detail,flush=True)
                 status=now+.75
             if driver.poll() is not None:
@@ -199,6 +240,11 @@ def run(plan, inspect=False, observe=False, dry=False):
             permit=(rc.chancount>=9 and all(800<=v<=2200 for v in channels)
                     and all(channels[i]<1100 for i in [5,6,8])
                     and (sa or channels[4]<1100) and (sd or channels[7]<1100))
+            if dry and cancelled_before_ack(edge, controller, on_ground, permit, channels[7]):
+                print(f'台架交接已取消 · SD 回低，未确认 Offboard · {now-edge:.3f}s',flush=True)
+                edge=None
+                bench_done=True
+                continue
             if dry and controller and not sd:
                 bench_done=True
                 continue
@@ -206,9 +252,10 @@ def run(plan, inspect=False, observe=False, dry=False):
                 raise RuntimeError('已退出自动控制，停止发送目标')
             pos=data['LOCAL_POSITION_NED']
             att=data['ATTITUDE']
-            b=data['BATTERY_STATUS'].voltages[0]
+            battery=data['BATTERY_STATUS']
+            b=battery.voltages[0]
             flags=data['ESTIMATOR_STATUS'].flags
-            good_pos=position_valid(flags,on_ground)
+            good_pos=position_valid(flags)
             up=(-math.sin(att.pitch),math.sin(att.roll)*math.cos(att.pitch),
                 math.cos(att.roll)*math.cos(att.pitch))
             tof=data['DISTANCE_SENSOR'].current_distance*.01*up[2]
@@ -220,8 +267,14 @@ def run(plan, inspect=False, observe=False, dry=False):
             errors=[]
             if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz))):
                 errors.append('定位无效')
-            if not 22200<b<26000:
-                errors.append('电压')
+            # Keep the ground threshold until PX4 confirms airborne Offboard.
+            airborne_mission = (not dry and controller is not None and armed and mode == 6
+                                and data['EXTENDED_SYS_STATE'].landed_state == m.MAV_LANDED_STATE_IN_AIR)
+            minimum_mv = 21400 if airborne_mission else 22200
+            if not minimum_mv < b < 26000:
+                reading = f'{b/1000:.3f} V' if 0 < b < 65535 else f'无效读数 {b} mV'
+                errors.append(f'电压 {reading} · 要求 {minimum_mv/1000:.1f}–26.0 V（不含边界）'
+                              f' · 电池 ID {battery.id}')
             if not permit:
                 errors.append('遥控联锁')
             if count < 100:
@@ -232,7 +285,12 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if gate.low:
                     print('条件变化',errors,flags,tof,b,channels,flush=True)
                 if controller or edge:
-                    raise RuntimeError(f'{errors} flags={flags} ground={on_ground} mode={mode} ToF={tof:.3f}')
+                    detail = (f'{errors} flags={flags} ground={on_ground} mode={mode} ToF={tof:.3f} '
+                              f'landed={data["EXTENDED_SYS_STATE"].landed_state} '
+                              f'ekf_age={now-seen["ESTIMATOR_STATUS"]:.3f} '
+                              f'land_age={now-seen["EXTENDED_SYS_STATE"]:.3f}')
+                    print(detail,flush=True)
+                    raise RuntimeError(detail)
                 reason='禁止起飞 · '+' / '.join(errors)
                 if inspect:
                     reason += f' · ToF {tof:.2f} m · points={count} front={front} · flags={flags}'
@@ -255,16 +313,26 @@ def run(plan, inspect=False, observe=False, dry=False):
                        and max(baseline)-min(baseline)<.04)
                 if gate.low and not valid:
                     print('地面复查',on_ground,channels[2],baseline,flush=True)
-                if gate.update(now,valid,armed,mode==2 or (sd and mode==6),sa,sd):
+                recovering = gate.early_at is not None
+                permitted_mode = mode==2 or (mode==6 and (sd or recovering))
+                if gate.update(now,valid,armed,permitted_mode,sa,sd,offboard=mode==6):
                     edge=now
                 elif gate.since is not None:
-                    if origin is None:
-                        origin=(pos.x,pos.y,pos.z)
+                    if gate.early_at is not None:
+                        origin=None
+                        reason='SD 提前，请拨回低位并等待人工档'
+                        if not recovering:
+                            print(f'{reason} · 预发送 {now-gate.since:.2f}/2.00 s · 最多保持 4 秒',flush=True)
+                    else:
+                        if origin is None:
+                            origin=(pos.x,pos.y,pos.z)
+                        reason='允许 SD 低→高' if now-gate.since>=2 else '预发送零速度'
                     ground()
-                    reason='允许 SD 低→高' if now-gate.since>=2 else '预发送零速度'
                     continue
                 else:
                     origin=None
+                    if recovering:
+                        print('SD 提前后的地面等待结束，停止目标流，需重新上锁复位',flush=True)
                     reason='等待 SA 人工解锁' if gate.low else '等待人工档、上锁、低油门和稳定地面'
                     continue
             if not armed or not sa or not sd:
@@ -293,7 +361,18 @@ def run(plan, inspect=False, observe=False, dry=False):
                 raise RuntimeError('未观察到离地，结束目标流')
             if math.hypot(pos.x-origin[0],pos.y-origin[1])>.65 or abs(origin[2]-pos.z-(tof-t0))>.35:
                 raise RuntimeError('位置偏离')
-            ref=controller.step(now,origin[2]-pos.z,tof-t0,az)
+            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
+            if height_log is not None:
+                try:
+                    height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
+                                     f'{origin[2]-pos.z:.9f},{data["DISTANCE_SENSOR"].current_distance},'
+                                     f'{tof-t0:.9f},{controller.h:.9f},{controller.v:.9f},{pos.vz:.9f},'
+                                     f'{now-seen["DISTANCE_SENSOR"]:.6f},'
+                                     f'{controller.stable or ""},{controller.hold or ""}\n')
+                except OSError as exc:
+                    print(f'定高记录写入失败：{exc}', flush=True)
+                    height_log.close()
+                    height_log = None
             reason=f'{controller.phase} · {controller.h:.2f} m · {count} 点'
             if controller.phase=='land':
                 land()
@@ -301,6 +380,10 @@ def run(plan, inspect=False, observe=False, dry=False):
             else:
                 send(ref)
     finally:
+        if height_log is not None:
+            height_log.close()
+        if voltage_log is not None:
+            voltage_log.close()
         c.close()
         node.destroy_node()
         rclpy.try_shutdown()

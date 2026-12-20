@@ -95,9 +95,9 @@ def run(plan):
         cloud,az,tof,image=sensors(h,imu_sample[1],*g.pose[:2])
         if now-c.start>5 and c.h<.08 and c.phase=="takeoff":
             raise RuntimeError("no liftoff within five seconds")
-        ref=c.step(now,origin[2]-g.local[2],tof-.16,az)
+        ref=c.step(now,origin[2]-g.local[2],tof-.16,az,velocity_up=-g.local_vz)
         if now>next_log:
-            g.log(f"z={h:.2f} fused={c.h:.2f} local={origin[2]-g.local[2]:.2f} v={c.v:.2f} az={az:.2f}")
+            g.log(f"z={h:.2f} control={c.h:.2f} local={origin[2]-g.local[2]:.2f} v={c.v:.2f} az={az:.2f}")
             next_log=now+.5
         g.goal=(*origin[:2],origin[2]-ref)
         if phase!=c.phase:

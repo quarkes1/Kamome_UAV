@@ -11,10 +11,67 @@ root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root/'taskmgr'))
 from kmgr import parse
 
+def flight_timeline(events):
+    labels = {
+        'takeoff': '起飞阶段',
+        'hold': '首次定高',
+        '等待落地自动上锁': '降落阶段',
+        '落地上锁已确认': '落地上锁',
+    }
+    latest = {}
+    current = {}
+    for event in events:
+        parts = event.split(maxsplit=2)
+        if len(parts) != 3 or parts[0] != '启动后':
+            continue
+        stamp, detail = parts[1:]
+        if detail.startswith('启动 mission '):
+            current = {}
+        phase = detail.split(' · ', 1)[0]
+        if phase == 'takeoff':
+            latest = current
+        if phase in labels:
+            current.setdefault(phase, stamp)
+    marks = [f'{label} {latest[phase]}' for phase, label in labels.items() if phase in latest]
+    return '最近一轮（Jetson 开机后） ' + ' · '.join(marks) if marks else ''
+
+
 p = argparse.ArgumentParser()
-p.add_argument('action', choices=['check','taskmgr','status','health','clear','prepare'])
+p.add_argument('action', choices=['watch','check','taskmgr','status','health','clear','prepare'])
 p.add_argument('file', nargs='?', type=Path)
 args = p.parse_args()
+if args.action == 'watch':
+    import time
+    if args.file:
+        p.error('此操作不需要文件')
+    last_ready = None
+    try:
+        while True:
+            ready = None
+            try:
+                raw = subprocess.check_output([root/'taskmgr/ctl','status'], timeout=2)
+                state = json.loads(raw)
+                detail = state.get('detail') or state.get('error') or '等待遥测'
+                line = f"{state['profile']} | {state['state']} | {detail}"
+                timeline = flight_timeline(state.get('events', []))
+                if timeline:
+                    line += '\n' + timeline
+                if state['state'] == 'running' and detail.startswith('允许 SD 低→高 ·'):
+                    ready = state['run']
+                    line += '\n现在可拨高 SD，保持 SA 高位。'
+                elif state['state'] == 'running' and detail.startswith('预发送零速度 ·'):
+                    line += '\n等待就绪，保持 SD 低位。'
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                line = '通信中断，状态未知，禁止触发'
+            if sys.stdout.isatty():
+                bell = '\a' if ready and ready != last_ready else ''
+                print('\033[2J\033[H' + line + bell, flush=True)
+            else:
+                print(line, flush=True)
+            last_ready = ready
+            time.sleep(.35)
+    except KeyboardInterrupt:
+        sys.exit(0)
 if args.action in ('status','health','clear','prepare'):
     if args.file:
         p.error('此操作不需要文件')

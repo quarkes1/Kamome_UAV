@@ -40,10 +40,37 @@ class Tests(unittest.TestCase):
         t.update(8,False,True,True,True,False)
         self.assertFalse(t.update(10,True,True,True,True,True))
 
+    def test_bench_handoff_timing(self):
+        for heartbeat, sd, accepted in [(549.391, 550.531, False), (703.407, 704.756, False), (487.185, 491.456, True)]:
+            t = Trigger()
+            t.update(heartbeat-1, True, False, True, False, False)
+            t.update(heartbeat, True, True, True, True, False)
+            self.assertEqual(t.update(sd, True, True, True, True, True), accepted)
+            self.assertEqual(t.since, None if accepted else heartbeat)
+            self.assertFalse(t.update(sd+3, True, True, True, True, True))
+            self.assertFalse(t.update(sd+4, True, True, True, True, True))
+            self.assertIsNone(t.since)
+
+    def test_early_sd_recovery(self):
+        for failure in ('none','invalid','disarm','sa','mode'):
+            t = Trigger()
+            t.update(0, True, False, True, False, False)
+            t.update(1, True, True, True, True, False)
+            self.assertFalse(t.update(2.35, True, True, True, True, True))
+            self.assertFalse(t.update(4, failure!='invalid', failure!='disarm',
+                                      failure!='mode', failure!='sa', False, offboard=True))
+            if failure!='none':
+                self.assertIsNone(t.since)
+                continue
+            self.assertIsNotNone(t.early_at)
+            self.assertFalse(t.update(4.1, True, True, True, True, False))
+            self.assertEqual(t.since, 4.1)
+            self.assertTrue(t.update(6.2, True, True, True, True, True))
+
     def test_vertical(self):
         for args in [(1,0,0,0),(.1,0,1,0),(.1,0,0,float('nan'))]:
             with self.assertRaises(ValueError):
-                Vertical(Plan(.8,3),0).step(*args)
+                Vertical(Plan(.8,3),0).step(*args, velocity_up=0.)
         for p in (Plan(.4,1),Plan(.8,3),Plan(1.5,60)):
             r=simulate(p)
             self.assertEqual(r['stages'],['lidar','takeoff','hold','land','lock'])
@@ -102,18 +129,31 @@ class Tests(unittest.TestCase):
 
     def test_ground_flags(self):
         from kmgr import position_valid
-        for flags in [37,165,47,175,303|1024,303|2048]:
-            self.assertFalse(position_valid(flags,True))
-        self.assertTrue(position_valid(431,True))
-        self.assertFalse(position_valid(431,False))
-        self.assertTrue(position_valid(303,False))
+        for flags in (37,165,47,175,431 & ~256,431|1024,431|2048):
+            self.assertFalse(position_valid(flags))
+        # Captured transition: land detector goes non-ground while the
+        # fresh EKF frame still reports rest and active horizontal aiding.
+        for flags in (431,431,303):
+            self.assertTrue(position_valid(flags))
 
     def test_hold_requires_measured_height(self):
         c=Vertical(Plan(.8,3),0)
         c.h=.8
         for i in range(1,21):
-            c.step(i*.05,.58,.89,0.)
+            c.step(i*.05,.58,.89,0.,velocity_up=0.)
         self.assertIsNone(c.hold)
+
+    def test_tof_assists_without_resetting_hold(self):
+        c = Vertical(Plan(.8, 3), 0)
+        for i in range(1, 75):
+            c.step(i*.05, .8, .68 if i % 2 else .92, 0., velocity_up=0.)
+        self.assertEqual(c.phase, 'land')
+        with self.assertRaises(ValueError):
+            c.step(3.75, .8, 1.2, 0., velocity_up=0.)
+        d = Vertical(Plan(.8, 3), 0)
+        for i in range(1, 21):
+            d.step(i*.05, .8, .8, 0., velocity_up=.15)
+        self.assertIsNone(d.hold)
 
     def test_clock_step(self):
         from ev import ExternalVision

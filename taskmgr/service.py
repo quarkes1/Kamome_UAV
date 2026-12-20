@@ -60,6 +60,8 @@ class Manager:
         self.run = self.task = self.error = None
         self.last = None
         self.detail = ""
+        self.recovery = None
+        self.retry_recovery = 0.
         self.log("Taskmgr 待命")
 
     def log(self, msg):
@@ -69,7 +71,39 @@ class Manager:
 
     def boot(self):
         STORE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        marker = STORE / "mission.failed"
+        if marker.is_file():
+            self.task, self.error = "mission", marker.read_text().strip() or "任务失败"
+            return False
         return self.prepare()
+
+    def stop_recovery(self):
+        if self.recovery is not None:
+            self.recovery.terminate()
+            try:
+                self.recovery.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.recovery.kill()
+                self.recovery.wait()
+            self.recovery = None
+
+    def recover(self):
+        now = time.monotonic()
+        if self.recovery is not None:
+            code = self.recovery.poll()
+            if code is None:
+                return
+            self.recovery = None
+            if code == 0:
+                self.log("SA 两次触发并上锁，恢复任务待命")
+                self.prepare()
+            self.retry_recovery = now + 2
+        elif now >= self.retry_recovery:
+            self.retry_recovery = now + 2
+            try:
+                self.recovery = subprocess.Popen([ROOT.parent / ".venv/bin/python", ROOT / "recover.py"])
+            except OSError as exc:
+                self.log(f"无法监听 SA 恢复：{exc}")
 
     def prepare(self):
         with self.lock:
@@ -94,6 +128,7 @@ class Manager:
         with self.lock:
             if task not in TASKS or self.proc:
                 return False
+            self.stop_recovery()
             p = subprocess.Popen(TASKS[task], cwd=ROOT, stdout=subprocess.PIPE,
                                  text=True, errors="replace", start_new_session=True)
             self.proc, self.task, self.run = p, task, uuid.uuid4().hex
@@ -114,6 +149,8 @@ class Manager:
                     if line.startswith("READY "):
                         if self.last is None:
                             self.log("数据就绪")
+                        if self.task == "mission" and self.last is None:
+                            (STORE / "mission.failed").unlink(missing_ok=True)
                         self.last = time.monotonic()
                         self.detail = line[6:].strip()[:240]
                         phase = self.detail.split(" · ")[0]
@@ -145,12 +182,16 @@ class Manager:
             p.wait()
             self.proc = None
             self.error = error
+            if self.task == "mission" and error:
+                (STORE / "mission.failed").write_text(error + "\n")
             self.log(f"{self.task} {error or '已停止'}")
             return True
 
     def tick(self):
         with self.lock:
             if not self.proc:
+                if self.task == "mission" and self.error and MISSION.is_file():
+                    self.recover()
                 return
             code = self.proc.poll()
             if code is not None:
@@ -167,7 +208,9 @@ class Manager:
                 "failed" if self.error else "idle")
             return dict(profile=PROFILE, mission_saved=MISSION.is_file(), state=state, task=self.task, run=self.run,
                         pid=self.proc.pid if self.proc else None, error=self.error,
-                        detail=self.detail if self.proc else "", events=list(self.events))
+                        detail=(self.detail if self.proc else "等待 SA 两次触发并上锁复位"
+                                if self.task == "mission" and self.error else ""),
+                        events=list(self.events))
 
 
 manager = Manager()
@@ -239,7 +282,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     return self.send_error(409)
                                 result = manager.status()
                             else:
+                                manager.stop_recovery()
                                 MISSION.unlink(missing_ok=True)
+                                (STORE / "mission.failed").unlink(missing_ok=True)
+                                manager.error = None
                                 result = {"mission_saved": False}
                         except ValueError:
                             return self.send_error(400)

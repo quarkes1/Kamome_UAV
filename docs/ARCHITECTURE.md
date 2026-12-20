@@ -39,4 +39,4 @@ Taskmgr 是唯一的上层任务调度中心。USB 与 Wi-Fi 可访问同一个�
 
 [首版 .kmgr](../missions/README.md) 仅支持雷达检查、起飞、保持、降落和确认上锁。Taskmgr 负责发布和开机加载。所有自动飞行都须人工 SA 解锁，再以新的 SD 低→高边沿触发。调试端、脚本和开机服务均无解锁权限。
 
-[EX3](../Experiment/EX3/README.md) 检查独立里程计，[EX4](../Experiment/EX4/README.md) 验证 PX4 水平融合与断流。高度使用下视 ToF、IMU 和 PX4 本地高度，不依赖机顶雷达识别地面。条件分支、Python SDK 和 MCP 属于后续规划。
+[EX3](../Experiment/EX3/README.md) 检查独立里程计，[EX4](../Experiment/EX4/README.md) 验证 PX4 水平融合与断流。定高使用 PX4 本地高度与垂速。下视 ToF 用于地面基线和高度交叉检查。IMU 用于姿态与加速度检查。机顶雷达负责水平定位。条件分支、Python SDK 和 MCP 属于后续规划。

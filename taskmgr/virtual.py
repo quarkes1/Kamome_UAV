@@ -30,7 +30,7 @@ def simulate(plan):
         if controller.phase == 'land':
             ref = max(0., z-.18)
         else:
-            ref = controller.step(t, z, tof-.16, imu)
+            ref = controller.step(t, z, tof-.16, imu, velocity_up=speed)
             if trace[-1] != controller.phase:
                 trace.append(controller.phase)
         az = max(-1., min(1., 6*(ref-z)-3.8*speed))
