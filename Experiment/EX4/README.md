@@ -15,7 +15,7 @@ KAMOME_TEST_LOSS=1 ./ptaskmgr --lio-sitl missions/hover.kmgr
 
 Gazebo x500 实例 4 提供运动和 IMU。Jetson 在独立 ROS 域 163 按虚拟房间几何生成点云，运行 FAST-LIO2。仿真与板端共用 taskmgr/ev.py，将雷达初始坐标的相对位移按 (−X, Y, −Z) 转到局部 FRD，通过 ODOMETRY 发送。PX4 仅融合水平位置（EKF2_EV_CTRL=1）。仿真关闭 GPS 和直接真值位置注入。第二轮同时切断定位与控制流，检查迫降、落地和上锁。仿真控制器使用虚拟遥控器，未覆盖实机全部串口与开关联锁。
 
-现版纯软件模型已跑通起降。现版 Gazebo 上次在 Offboard 交接时上锁，尚未覆盖新版定高和降落阶段。
+2026-12-21 使用 `./ptaskmgr --sitl missions/hover.kmgr` 完成本机 Gazebo 起降和上锁。目标 0.8 m，悬停设定 3 s，PX4 估高达到 0.79 m，Gazebo 真值峰值 0.651 m，最大水平偏移 0.007 m。估高偏差待排查。此次使用仿真位置，未覆盖 Jetson FAST-LIO2。
 
 ## 历史仿真与交接记录
 

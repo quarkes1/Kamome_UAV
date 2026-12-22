@@ -2,6 +2,17 @@
 
 新设备按 [环境复建手册](REBUILD.md) 安装开发机与 Jetson。
 
+[任务命令清单](API.kmsgh)列出可用函数。[新版 .kmgr 示例](../missions/README.md#新版任务脚本规范)可用于校验、仿真和发布。Taskmgr 只执行函数调用语法的 `.kmgr` 脚本。两端同步更新后，须[重新发布](../missions/README.md#发布和撤销)原先使用旧语法的任务。
+
+## 实时地图和回放
+
+- `./kamome watch -lidar` 通过 SSH 别名 kamome-jetson 被动读取 Taskmgr 的最新定位帧。需要板端运行 LIO 或飞行任务，预览不会改变控制权。若无新帧，页面提示等待更新。可在 `-lidar` 后附加正在增长的本地 .klog，改为跟随该文件。
+- `./kamome replay PATH.klog` 在本地默认浏览器回放。拖动旋转，滚轮缩放，双击恢复。支持暂停、进度跳转和倍速。两种模式只监听 127.0.0.1 随机端口，Ctrl+C 关闭。无桌面时设置 `KAMOME_NO_BROWSER=1` 可只输出地址。
+- Jetson 执行正式飞行任务时，从交接开始将日志写入 `~/.local/state/kamome/maps/<时间戳>.klog`。用 `scp kamome-jetson:~/.local/state/kamome/maps/文件名.klog temp/` 取回指定文件。已有文件不会覆盖。
+- .klog 为逐行 JSON，每帧依次为相对时间（秒）、位置（前、右、上，米）、航向（弧度）、阶段和展开的点坐标（厘米）。LIO 位姿和雷达采样时间差须小于 0.2 s，约 5 Hz 抽样。后台队列最多四帧，拥堵时跳帧，不阻塞飞控。地图使用 6 cm 网格，最多显示 65000 个点，回放文件上限 128 MiB。日志可能包含场地信息，原始记录保留在本机。
+
+[EX5 航线](../Experiment/EX5/README.md) 仅支持净空场地内的平移和偏航。
+
 ## Taskmgr
 
 Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。已部署系统自检、MID-360 采集与自动任务。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位与 [Offboard 自动起降](../logs/261210/README.md)。视觉与规划尚未接入。

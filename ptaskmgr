@@ -6,7 +6,7 @@ import sys
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root/'taskmgr'))
-from kmgr import parse,bench_check
+from kmgr import read_mission,bench_check
 from virtual import simulate
 
 p = argparse.ArgumentParser()
@@ -18,11 +18,8 @@ backend.add_argument('--sitl',action='store_true',help='本机 PX4 + Gazebo，�
 backend.add_argument('--model',action='store_true',help='纯软件，无设备访问')
 backend.add_argument('--unpowered',action='store_true',help='EX2 电调断电预演')
 args = p.parse_args()
-if args.file.suffix != '.kmgr':
-    p.error('需要 .kmgr 文件')
 try:
-    with args.file.open('rb') as f:
-        plan = parse(f.read(4097).decode())
+    _, plan = read_mission(args.file)
     if not args.model and not args.sitl and not args.lio_sitl:
         bench_check(plan)
 except (ValueError,OSError) as exc:

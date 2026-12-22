@@ -9,7 +9,7 @@ import sys
 
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root/'taskmgr'))
-from kmgr import parse
+from kmgr import read_mission
 
 def flight_timeline(events):
     labels = {
@@ -37,9 +37,19 @@ def flight_timeline(events):
 
 
 p = argparse.ArgumentParser()
-p.add_argument('action', choices=['watch','check','taskmgr','status','health','clear','prepare'])
+p.add_argument('action', choices=['watch','replay','check','taskmgr','status','health','clear','prepare'])
 p.add_argument('file', nargs='?', type=Path)
-args = p.parse_args()
+p.add_argument('-lidar','--lidar',action='store_true',help='浏览器实时点云，仅用于 watch')
+args = p.parse_intermixed_args()
+if args.lidar or args.action=='replay':
+    if args.lidar and args.action!='watch':
+        p.error('-lidar 仅用于 watch')
+    from map_view import serve
+    try:
+        serve(args.file,live=args.lidar)
+    except (ValueError,OSError,TypeError) as exc:
+        p.error(str(exc))
+    sys.exit()
 if args.action == 'watch':
     import time
     if args.file:
@@ -76,12 +86,10 @@ if args.action in ('status','health','clear','prepare'):
     if args.file:
         p.error('此操作不需要文件')
     sys.exit(subprocess.call([root/'taskmgr/ctl',args.action]))
-if not args.file or args.file.suffix != '.kmgr':
+if not args.file:
     p.error('需要 .kmgr 文件')
 try:
-    with args.file.open('rb') as f:
-        raw = f.read(4097)
-    plan = parse(raw.decode())
+    raw, plan = read_mission(args.file)
 except (ValueError,OSError) as exc:
     p.error(str(exc))
 print(f'校验通过 · 高度 {plan.height:g} m · 稳定保持 {plan.seconds:g} s',flush=True)

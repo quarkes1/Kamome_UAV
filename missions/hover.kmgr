@@ -1,6 +1,6 @@
-# 相对起飞点 0.8 米，稳定后保持 3 秒
-lidar
-takeoff 0.8m
-hold 3s
-land
-lock
+// 相对起飞点 0.8 米，稳定后保持 3 秒
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+land();
+wait_for_lock();

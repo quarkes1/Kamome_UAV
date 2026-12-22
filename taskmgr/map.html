@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KAMOME · 点云地图</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#000;color:#fff;color-scheme:dark;font:14px system-ui,sans-serif;overflow:hidden}
+canvas{display:block;touch-action:none;cursor:grab;background:#000}
+canvas:active{cursor:grabbing}
+header,footer,.tools,aside{position:fixed;display:flex;align-items:center}
+header{inset:0 0 auto;padding:22px 26px;justify-content:space-between;pointer-events:none}
+strong{letter-spacing:3px;font-size:15px}
+small,#status{color:#aaa;font-size:12px;font-weight:400}
+aside{top:76px;left:26px;gap:8px;flex-direction:column;align-items:stretch;pointer-events:none;text-shadow:0 1px 3px #000}
+#xyz{font:15px/1.7 monospace;white-space:pre}
+#phase{font-size:13px;font-weight:500}
+.tools{right:26px;top:75px;gap:7px}
+button,select{background:#000;color:#fff;border:1px solid #393939;border-radius:8px;font:inherit;cursor:pointer;height:36px;padding:0 13px}
+button:hover,select:hover{border-color:#888;background:#171717}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+footer{bottom:24px;left:50%;transform:translateX(-50%);width:min(90%,880px);gap:16px;background:#000;border:1px solid #303030;border-radius:13px;padding:12px}
+#play{background:#fff;color:#000;border-color:#fff;font-weight:600;min-width:64px}
+#play:hover{background:#ddd}
+input{flex:1;min-width:40px;accent-color:#fff;cursor:pointer}
+#time{font:13px monospace;white-space:nowrap;color:#ddd}
+body.live footer{display:none}
+@media(max-width:640px){
+ header{padding:16px}strong{font-size:13px}
+ .tools{right:14px;top:61px;flex-direction:column;gap:6px}
+ aside{top:60px;left:16px;gap:5px}
+ #xyz{font-size:13px}small,#status{font-size:11px}
+ button,select{height:33px;padding:0 9px;font-size:12px}
+ .tools button{width:44px;padding:0}
+ #plus,#minus{font-size:17px}
+ footer{width:calc(100% - 24px);bottom:13px;gap:8px;padding:9px}
+ #play{min-width:49px}#time{font-size:11px}
+}
+@media(max-width:360px){footer{display:grid;grid-template-columns:auto 1fr auto}input{grid-row:1;grid-column:1/-1;width:100%}#time{text-align:center}}
+</style>
+<canvas></canvas><header><strong>KAMOME</strong><b id="status">正在连接</b></header>
+<aside><small>飞机位置 &nbsp; / &nbsp; m</small><div id="xyz">等待定位</div><b id="phase"></b><small id="count"></small></aside>
+<div class="tools"><button id="topview">俯视</button><button id="reset">复位</button><button id="plus">＋</button><button id="minus">－</button></div>
+<footer><button id="play">暂停</button><span id="time"></span><input type="range" id="seek" min="0" max="100" step=".01" value="0" aria-label="回放进度"><select id="speed" aria-label="播放速度"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select></footer>
+<script>
+const live=__LIVE__, $=id=>document.getElementById(id), canvas=document.querySelector('canvas'), c=canvas.getContext('2d')
+const names={lio:'实时建图',hold:'悬停',takeoff:'起飞',land:'降落',orbit_front:'绕行',return:'沿弧返航',altitude_to:'变高',move_to:'平移',yaw_to:'偏航'}
+let frames=[], voxels=new Map(), trail=[], frame=null, idx=0, elapsed=0, duration=0, playing=true, last=0, lastRx=0
+let az=.49, tilt=.59, zoom=1, drag=null, dirty=true, w,h
+if(live)document.body.classList.add('live')
+function resize(){w=innerWidth;h=innerHeight;const d=Math.min(2,devicePixelRatio);canvas.width=w*d;canvas.height=h*d;canvas.style.width=w+'px';canvas.style.height=h+'px';c.setTransform(d,0,0,d,0,0);dirty=true}
+onresize=resize;resize()
+function clearMap(){idx=0;frame=null;trail=[];voxels.clear();dirty=true}
+function add(f){
+ frame=f;let a=f[4]
+ for(let j=0;j<a.length;j+=3){
+  const key=Math.round(a[j]/6)+','+Math.round(a[j+1]/6)+','+Math.round(a[j+2]/6)
+  if(!voxels.has(key)&&voxels.size>=65000)voxels.delete(voxels.keys().next().value)
+  voxels.set(key,[a[j]/100,a[j+1]/100,a[j+2]/100])
+ }
+ trail.push(f[1]);if(trail.length>4500)trail.shift();dirty=true
+}
+function draw(){
+ dirty=false;c.clearRect(0,0,w,h)
+ const k=Math.min(w/12,(h-110)/10.2)*zoom, ca=Math.cos(az),sa=Math.sin(az),ct=Math.cos(tilt),st=Math.sin(tilt)
+ function project(x,y,z){return [w/2+k*(y*ca-x*sa),h*(w <= 640 ? .55 : .50)-k*((x*ca+y*sa)*st+(z-.65)*ct)]}
+ function line(a,b,color,width=1){c.lineWidth=width;c.strokeStyle=color;c.beginPath();c.moveTo(...project(...a));c.lineTo(...project(...b));c.stroke()}
+ for(let i=-5;i<=5;i++){line([i,-5,0],[i,5,0],'#242424');line([-5,i,0],[5,i,0],'#242424')}
+ c.font='12px system-ui';c.fillStyle='#999'
+ c.fillText('前 +X',...project(5.2,0,0));c.fillText('右 +Y',...project(0,5.2,0))
+ if(!frame)return
+ const palette=['#4b86bd','#53a4d0','#4dc6d5','#6bdfc4','#b5e8a8']
+ for(const p of voxels.values()){
+  let [x,y]=project(...p);c.fillStyle=palette[Math.min(4,Math.max(0,Math.floor(p[2]*2)))];c.fillRect(x,y,2,2)
+ }
+ c.strokeStyle='#fff';c.lineWidth=2.3;c.beginPath();for(const p of trail)c.lineTo(...project(...p));c.stroke()
+ const [t,p,yaw,phase]=frame,[x,y,z]=p,[u,v]=project(...p)
+ c.setLineDash([4,4]);line([x,y,0],p,'#aaa');c.setLineDash([])
+ c.save();c.translate(u,v);c.rotate(Math.atan2(-Math.cos(yaw-az)*st,Math.sin(yaw-az)))
+ c.fillStyle='#fff';c.strokeStyle='#000';c.lineWidth=2;c.beginPath();c.moveTo(14,0);c.lineTo(-8,8);c.lineTo(-4,0);c.lineTo(-8,-8);c.closePath();c.fill();c.stroke();c.restore()
+ $('xyz').textContent=p.map((n,i)=>'XYZ'[i]+'   '+n.toFixed(3).padStart(7)).join('\n')
+ $('phase').textContent=names[phase]||phase
+ $('count').textContent=voxels.size.toLocaleString()+' 个地图点'
+}
+function seek(t){
+ elapsed=Math.min(duration,t);if(idx&&frames[idx-1][0]>elapsed+frames[0][0])clearMap()
+ while(idx<frames.length&&frames[idx][0]<=elapsed+frames[0][0]+.0001)add(frames[idx++])
+ $('seek').value=elapsed;$('time').textContent=elapsed.toFixed(1)+' / '+duration.toFixed(1)+' s'
+}
+function toggle(v){playing=v;$('play').textContent=v?'暂停':'播放'}
+function tick(now){
+ if(!live&&frames.length&&playing){seek(elapsed+Math.min(.2,(now-last)/1000)*parseFloat($('speed').value));if(elapsed>=duration)toggle(false)}
+ last=now;if(dirty)draw();requestAnimationFrame(tick)
+}
+$('play').onclick=()=>{if(!frames.length)return;if(elapsed>=duration)seek(0);toggle(!playing)}
+$('seek').oninput=e=>{if(frames.length){toggle(false);seek(+e.target.value)}}
+function scale(f){zoom=Math.min(12,Math.max(.25,zoom*f));dirty=true}
+$('plus').onclick=()=>scale(1.2);$('minus').onclick=()=>scale(1/1.2)
+$('topview').onclick=()=>{az=0;tilt=Math.PI/2;dirty=true}
+$('reset').onclick=canvas.ondblclick=()=>{az=.49;tilt=.59;zoom=1;dirty=true}
+canvas.onwheel=e=>{e.preventDefault();scale(Math.exp(-e.deltaY*.001))}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]}
+canvas.onpointermove=e=>{if(drag){az+=(e.clientX-drag[0])*.008;tilt=Math.max(-1.5,Math.min(Math.PI/2,tilt+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];dirty=true}}
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null
+async function load(){
+ try{
+ const data=await (await fetch('/frames')).json()
+ if(live){
+ let f=data[0];if(f&&(!frame||f[0]!==frame[0])){if(frame&&f[0]<frame[0])clearMap();add(f);lastRx=Date.now()}
+ $('status').textContent=Date.now()-lastRx>1800?'等待点云更新':'● 正在接收'
+ }else{frames=data;duration=data.at(-1)[0]-data[0][0];$('seek').max=duration;seek(0);$('status').textContent=data.length+' 帧'}
+ }catch(e){$('status').textContent='数据连接中断'}
+ if(live)setTimeout(load,150)
+}
+load();requestAnimationFrame(tick)
+</script></html>

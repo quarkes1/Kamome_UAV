@@ -22,15 +22,28 @@ def sensors(z, az, x=0., y=0.):
 def simulate(plan):
     z = speed = az = 0.
     controller = Vertical(plan, 0)
-    trace = ['lidar', 'takeoff']
+    trace = ['lidar_init', 'takeoff']
     peak = 0.
-    for i in range(1, 2001):
+    route = None
+    if plan.route:
+        from route import Route, wrap
+        events = []
+        route = Route(plan, (0,0), 0, 0, events.append)
+        xy = velocity = 0j
+        yaw = 0.
+    for i in range(1, 12001):
         t = i*.05
         cloud, imu, tof, frame = sensors(z, az)
         if controller.phase == 'land':
             ref = max(0., z-.18)
         else:
             ref = controller.step(t, z, tof-.16, imu, velocity_up=speed)
+            if route:
+                ref = route.update(t, controller, (xy.real,xy.imag),yaw,z,ref)
+                x,y,angle = route.target
+                velocity += .05*(6*(complex(x,y)-xy)-4*velocity)
+                xy += .05*velocity
+                yaw = wrap(yaw + .25*wrap(angle-yaw))
             if trace[-1] != controller.phase:
                 trace.append(controller.phase)
         az = max(-1., min(1., 6*(ref-z)-3.8*speed))
@@ -38,8 +51,10 @@ def simulate(plan):
         z = max(0., z+speed*.05)
         peak = max(peak,z)
         if controller.phase == 'land' and z < .01 and abs(speed)<.05:
-            trace.append('lock')
-            return dict(backend='model', stages=trace, peak_m=round(peak,3),
+            trace.append('wait_for_lock')
+            if route:
+                trace = trace[:3] + [name for name,_ in plan.route] + ['land','wait_for_lock']
+            return dict(backend='model', **(dict(events=events, final_xy=[xy.real,xy.imag]) if route else {}), stages=trace, peak_m=round(peak,3),
                         duration_s=round(t+2,2), hold_s=plan.seconds,
                         lidar_points=len(cloud),camera_bytes=len(frame), armed=False, physical_output=False)
     raise RuntimeError('模拟任务未完成')

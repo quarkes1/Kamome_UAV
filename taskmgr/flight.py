@@ -8,11 +8,13 @@ import sys
 import time
 from ev import ExternalVision
 from nav_msgs.msg import Odometry
-from kmgr import parse, Trigger, Vertical, position_valid
+from kmgr import read_mission, Trigger, Vertical, position_valid
 
 os.environ['MAVLINK20']='1'
 from pymavlink import mavutil
 from cloud import scan, unpack
+from route import Route
+from klog import Recorder, lio_pose
 import rclpy
 from rclpy.qos import qos_profile_sensor_data
 from livox_ros_driver2.msg import CustomMsg
@@ -36,7 +38,9 @@ def run(plan, inspect=False, observe=False, dry=False):
         stamp = struct.unpack_from('<iI',raw,4)
         if stamp > stamps.get('cloud',(0,0)):
             stamps['cloud'] = stamp
-            record('cloud',scan(unpack(raw)))
+            points = unpack(raw)
+            record('cloud',scan(points))
+            data['points'] = points
     def imu(msg):
         stamp = (msg.header.stamp.sec,msg.header.stamp.nanosec)
         if stamp > stamps.get('imu',(0,0)):
@@ -56,6 +60,7 @@ def run(plan, inspect=False, observe=False, dry=False):
     c = mavutil.mavlink_connection(ports[0],baud=115200,source_system=252,source_component=191)
     c.port.exclusive=True
     ev = ExternalVision()
+    recorder = None
     def odom(msg):
         if inspect or not fresh('HEARTBEAT',1.6) or not fresh('cloud',.35) or not fresh('imu',.15):
             return
@@ -73,6 +78,10 @@ def run(plan, inspect=False, observe=False, dry=False):
         try:
             if ev.forward(c.mav,stamp,(p.x,p.y,p.z),(q.w,q.x,q.y,q.z)):
                 record('lio',(p.x,p.y,p.z))
+                if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
+                    position,yaw,roll,pitch = lio_pose(p,q)
+                    phase = 'land' if landing else controller.phase
+                    recorder.push(clock(),position,yaw,data['points'],phase,roll,pitch)
         except ValueError as exc:
             seen.pop('lio',None)
             if controller or edge:
@@ -82,7 +91,7 @@ def run(plan, inspect=False, observe=False, dry=False):
     gate = Trigger()
     start = clock()
     tick = status = 0.
-    origin = controller = landing = edge = None
+    route = origin = controller = landing = edge = None
     reason = '等待数据'
     bench_done = False
     if dry:
@@ -103,6 +112,11 @@ def run(plan, inspect=False, observe=False, dry=False):
     def send(ref):
         if inspect or observe or dry:
             raise RuntimeError('禁止运动目标')
+        if route:
+            x,y,yaw = route.target
+            c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
+                1,1,m.MAV_FRAME_LOCAL_NED,0x9F8,x,y,origin[2]-ref,*([0.]*6),yaw,0.)
+            return
         c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
             1,1,m.MAV_FRAME_LOCAL_NED,0xDF8,origin[0],origin[1],origin[2]-ref,*([0.]*8))
     def land():
@@ -265,7 +279,7 @@ def run(plan, inspect=False, observe=False, dry=False):
             az=(im.x*normal[0]+im.y*normal[1]+im.z*normal[2]-1.)*9.80665
             count,front=data['cloud']
             errors=[]
-            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz))):
+            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz,att.yaw))):
                 errors.append('定位无效')
             # Keep the ground threshold until PX4 confirms airborne Offboard.
             airborne_mission = (not dry and controller is not None and armed and mode == 6
@@ -345,6 +359,13 @@ def run(plan, inspect=False, observe=False, dry=False):
                     continue
                 origin=(pos.x,pos.y,pos.z)
                 controller=Vertical(plan,now)
+                if not dry:
+                    try:
+                        recorder = Recorder(Path.home()/'.local/state/kamome/maps'/f'{time.time_ns()}.klog')
+                    except (RuntimeError, OSError) as exc:
+                        print(f'点云记录启动失败 {exc}',flush=True)
+                if plan.route:
+                    route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
                 t0=sum(baseline)/len(baseline)
                 ground()
                 continue
@@ -359,9 +380,11 @@ def run(plan, inspect=False, observe=False, dry=False):
                 continue
             if now-controller.start > 5 and controller.h < .08 and controller.phase=='takeoff':
                 raise RuntimeError('未观察到离地，结束目标流')
-            if math.hypot(pos.x-origin[0],pos.y-origin[1])>.65 or abs(origin[2]-pos.z-(tof-t0))>.35:
+            if (not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65) or abs(origin[2]-pos.z-(tof-t0))>.35:
                 raise RuntimeError('位置偏离')
             ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
+            if route:
+                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,tof-t0,ref)
             if height_log is not None:
                 try:
                     height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
@@ -387,6 +410,8 @@ def run(plan, inspect=False, observe=False, dry=False):
         c.close()
         node.destroy_node()
         rclpy.try_shutdown()
+        if recorder:
+            recorder.close()
 
 
 if __name__=='__main__':
@@ -400,7 +425,10 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.survey and not args.observe:
         parser.error("survey requires observe")
-    plan=parse(args.plan.read_text())
+    try:
+        _, plan = read_mission(args.plan)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     driver=subprocess.Popen(['python3','-u','worker.py','lio'],stdout=subprocess.DEVNULL)
     try:
         run(plan,args.inspect,args.observe,args.dry)

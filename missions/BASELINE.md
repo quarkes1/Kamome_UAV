@@ -1,6 +1,6 @@
 # Kamome 自动起降开发基线
 
-2026-12-20，DJI M100 使用 [hover.kmgr](hover.kmgr) 完成 0.8 m 目标起飞、连续定高 3.02 秒、主动降落和落地上锁。[验收日志](../logs/261210/README.md)
+2026-12-20，DJI M100 使用提交 `afc3222` 中的 `missions/hover.kmgr` 完成 0.8 m 目标起飞、连续定高 3.02 秒、主动降落和落地上锁。[验收日志](../logs/261210/README.md)
 
 | 能力 | 实现入口 |
 |---|---|
@@ -14,10 +14,12 @@
 
 保留上述入口、开机加载、每轮遥控联锁、故障暂停和日志。新增任务能力须回归基线。软件默认 `bench`，实飞机载配置为 `flight`。既有 PX4 联锁固件、参数与传感器配置见[软件说明](../docs/SOFTWARE.md)。
 
-在项目根目录核对本次基线文件内容：
+历史实飞摘要对应提交 `afc3222`。当前[悬停任务](hover.kmgr)已改为函数调用语法。旧语法无法在新版 Taskmgr 上运行，保留原摘要用于核对历史版本。以下首条命令校验该提交，其余命令回归当前工作区。
 
 ```bash
-sha256sum -c missions/baseline.sha256
+while read -r sum file; do
+    git show "afc3222:$file" | sha256sum -c <(printf '%s  -\n' "$sum") || exit 1
+done < missions/baseline.sha256
 python3 -m py_compile taskmgr/{flight,kmgr,service,recover}.py
 .venv-px4/bin/python -m unittest discover -s tests
 ./ptaskmgr --model missions/hover.kmgr

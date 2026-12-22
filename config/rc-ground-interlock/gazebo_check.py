@@ -16,7 +16,7 @@ node = Node()
 pose = None
 base_z = None
 heartbeat = None
-local = local_vz = None
+local = local_vz = yaw = None
 ack = None
 last_mode = None
 last_gcs = 0.0
@@ -65,6 +65,9 @@ def step():
     if goal == "ground":
         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
                                                     0xDC7, *([0.0] * 11))
+    elif goal is not None and len(goal) == 4:
+        link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                    0x9F8, *goal[:3], *([0.0]*6), goal[3], 0.)
     elif goal is not None:
         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
                                                     0xDF8, *goal, *([0.0] * 8))
@@ -81,6 +84,9 @@ def step():
         elif kind == "EXTENDED_SYS_STATE":
             global landed_state
             landed_state = msg.landed_state
+        elif kind == "ATTITUDE":
+            global yaw
+            yaw = msg.yaw
         elif kind == "LOCAL_POSITION_NED":
             local = (msg.x, msg.y, msg.z)
             local_vz = msg.vz

@@ -33,9 +33,9 @@ if args.kmgr:
     import base64
     import sys
     sys.path.insert(0,str(uav/'taskmgr'))
-    from kmgr import parse,bench_check
-    source = args.kmgr.read_bytes()
-    bench_check(parse(source.decode()))
+    from kmgr import read_mission, bench_check
+    source, plan = read_mission(args.kmgr)
+    bench_check(plan)
     encoded = base64.b64encode(source).decode()
     import json
     status = json.loads(subprocess.check_output([uav/'taskmgr/ctl','status']))

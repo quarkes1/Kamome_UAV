@@ -21,6 +21,7 @@ node = rclpy.create_node("taskmgr_monitor")
 seen = {}
 stamps = {}
 counts = {"lidar": 0, "imu": 0}
+latest = None
 
 
 def sample_stamp(key, payload):
@@ -55,6 +56,9 @@ def receive(key, payload):
     stamps[key] = ns
     seen[key] = time.monotonic()
     counts[key] += 1
+    if key == 'lidar' and sys.argv[1]=='lio':
+        global latest
+        latest = payload
 
 
 for key, cls in (("lidar", CustomMsg), ("imu", Imu)):
@@ -73,6 +77,10 @@ driver = subprocess.Popen([
 mapper = None
 if sys.argv[1] == "lio":
     from nav_msgs.msg import Odometry
+    from klog import Recorder, lio_pose
+    from cloud import unpack
+    runtime = Path(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'))
+    live = Recorder(runtime/'uav-taskmgr/lidar.frame',live=True)
     def odometry(msg):
         stamp = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
         pos = msg.pose.pose.position
@@ -82,6 +90,12 @@ if sys.argv[1] == "lio":
             stamps['lio'] = stamp
             seen['lio'] = time.monotonic()
             counts['lio'] += 1
+            if latest is not None and abs(stamp-stamps['lidar']) < 200_000_000:
+                position,yaw,roll,pitch = lio_pose(pos,q)
+                try:
+                    live.push(time.monotonic(),position,yaw,unpack(latest),'lio',roll,pitch)
+                except ValueError as exc:
+                    print(f'无效预览帧 {exc}',flush=True)
     counts['lio'] = 0
     node.create_subscription(Odometry, '/Odometry', odometry, qos_profile_sensor_data)
     mapper = subprocess.Popen(['ros2','run','fast_lio','fastlio_mapping','--ros-args',
