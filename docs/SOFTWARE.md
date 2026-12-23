@@ -4,14 +4,20 @@
 
 [任务命令清单](API.kmsgh)列出可用函数。[新版 .kmgr 示例](../missions/README.md#新版任务脚本规范)可用于校验、仿真和发布。Taskmgr 只执行函数调用语法的 `.kmgr` 脚本。两端同步更新后，须[重新发布](../missions/README.md#发布和撤销)原先使用旧语法的任务。
 
-## 实时地图和回放
+## EX6 实时地图和回放
+
+原地升降使用 [独立任务和部署入口](../Experiment/preEX/EX6/README.md)，`ex6.sh sim-height` 做闭环复验，`install` 安装，`height` 单次发布到人工交接流程。该配置禁用变高任务的自动重跑。高度日志中 px4_up_m 是原始相对高度，control_up_m 是经 LIO 慢漂校正的反馈值。
 
 - `./kamome watch -lidar` 通过 SSH 别名 kamome-jetson 被动读取 Taskmgr 的最新定位帧。需要板端运行 LIO 或飞行任务，预览不会改变控制权。若无新帧，页面提示等待更新。可在 `-lidar` 后附加正在增长的本地 .klog，改为跟随该文件。
-- `./kamome replay PATH.klog` 在本地默认浏览器回放。拖动旋转，滚轮缩放，双击恢复。支持暂停、进度跳转和倍速。两种模式只监听 127.0.0.1 随机端口，Ctrl+C 关闭。无桌面时设置 `KAMOME_NO_BROWSER=1` 可只输出地址。
-- Jetson 执行正式飞行任务时，从交接开始将日志写入 `~/.local/state/kamome/maps/<时间戳>.klog`。用 `scp kamome-jetson:~/.local/state/kamome/maps/文件名.klog temp/` 取回指定文件。已有文件不会覆盖。
+- `./kamome replay Experiment/preEX/EX6/evidence/chair.klog` 在本地默认浏览器回放。拖动旋转，滚轮缩放，双击恢复。支持暂停、进度跳转和倍速。两种模式只监听 127.0.0.1 随机端口，Ctrl+C 关闭。无桌面时设置 `KAMOME_NO_BROWSER=1` 可只输出地址。
+- Jetson 执行正式飞行任务时，从交接开始将日志写入 `~/.local/state/kamome/maps/<时间戳>.klog`。用 `scp kamome-jetson:~/.local/state/kamome/maps/文件名.klog temp/` 取回指定文件。开发机仿真通过环境变量 KAMOME_KLOG 指向新文件，已有文件不会覆盖。
 - .klog 为逐行 JSON，每帧依次为相对时间（秒）、位置（前、右、上，米）、航向（弧度）、阶段和展开的点坐标（厘米）。LIO 位姿和雷达采样时间差须小于 0.2 s，约 5 Hz 抽样。后台队列最多四帧，拥堵时跳帧，不阻塞飞控。地图使用 6 cm 网格，最多显示 65000 个点，回放文件上限 128 MiB。日志可能包含场地信息，原始记录保留在本机。
 
-[EX5 航线](../Experiment/EX5/README.md) 仅支持净空场地内的平移和偏航。
+见[EX6 仿真与部署](../Experiment/preEX/EX6/README.md)。
+
+## EX5 航线
+
+[实验复现与部署](../Experiment/preEX/EX5/README.md)包含两套任务、模拟障碍物和校验命令。开发机与 Jetson 共用 `taskmgr/route.py`。模拟点云由 Gazebo 位姿和解析几何生成，实机从 MID-360 读取。EX2 的电机台架入口仅支持基础起降。
 
 ## Taskmgr
 
@@ -58,7 +64,7 @@ tar cf - taskmgr | ssh -i "$JETSON_SSH_KEY" "$JETSON_HOST" 'cd ~/uav && tar xmf 
 
 ### 任务日志
 
-`./kamome watch` 显示实时状态和最近一轮飞行阶段时刻。Jetson 日志目录为 `~/.local/state/kamome/height/` 和 `~/.local/state/kamome/voltage/`。每个任务按启动时间和 PID 分文件。定高记录 PX4 高度、垂速、ToF 和计时。电压记录带飞控模式、任务阶段、四路 PWM 和 PWM 样本年龄。用 `sudo journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -o short-iso-precise` 对照事件。
+`./kamome watch` 显示实时状态和最近一轮飞行阶段时刻。Jetson 日志目录为 `~/.local/state/kamome/height/` 和 `~/.local/state/kamome/voltage/`。每个任务按启动时间和 PID 分文件。定高记录 PX4 与 LIO 相对高度、修正高度、垂速、ToF 和计时。电压记录带飞控模式、任务阶段、四路 PWM 和 PWM 样本年龄。用 `sudo journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -o short-iso-precise` 对照事件。
 
 ## MID-360 数据采集
 
@@ -96,7 +102,29 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 - 在环仿真使用 `--no-start --topic /仿真点云话题 --domain 0` 订阅已有发布者，域号按仿真环境设置。发布者与 Jetson 跨主机通信时，可用 `--discovery subnet` 启用子网发现。
 - 已验证实物 MID-360 的 `CustomMsg` 可通过 USB SSH 到达本机 WebViewer 数据接口，并用测试发布者验证了 `PointCloud2` 订阅。完整在环链路待接入实际仿真发布者后验证。
 
+### PX4 ULog 与传感器联录
+
+在 Taskmgr 用户服务设置 `KAMOME_ULOG_DIR`，令其指向 Jetson 上已创建的可写目录。当前 flight 解释器通过原 USB MAVLink 串口请求日志流，在同一进程接收并确认分片。预检在收到新的有效 ULog 数据后才允许交接。每个解释器进程创建独立 `.ulg`；任务退出时会请求停止并记录丢失分片。因此故障退出后的模式变化和落地可能不在该文件中。
+
+雷达、IMU、里程计和相机由 [capture.sh](../Experiment/landmark/search/capture.sh) 另录入同轮的 `sensors/`。脚本的 READY 代表联录已预热。将新目录传给脚本时，该目录须尚不存在。见[实飞联录与分析](../logs/261223/search/ulog-flight-155802/analysis.md)。
+
+## 后续实验的高度输入
+
+当前 Jetson Taskmgr 沿用定高实验的高度反馈。PX4 提供本地高度和垂速，FAST-LIO2 提供相对起飞高度和限速偏差修正。PX4 与 LIO 高度差超过 0.35 m 时退出自动控制。ToF 保留原始值、相对值与数据年龄供回读，缺测或跳变不影响任务判定。历史冻结实验包保留各轮的原始实现。
+
 ## K230 下视 USB 图像
+
+[T 形地标搜索与录像](../Experiment/landmark/search/README.md) 已验证 Jetson 原始 MCAP 与逐帧视频联录，地面试录保存在 Jetson 的 ~/uav/logs/261223/search/ground04。只读 landmark_probe 使用虚拟运动反馈。[地标飞行任务](../missions/landmark.kmgr) 通过 Taskmgr 的 flight 入口使用实时 K230、PX4 和 MID-360 数据，起飞预检要求新相机帧，下降时视觉丢失触发重搜。
+
+[原地偏航录像及离线对时](../Experiment/landmark/README.md) 使用独立 MJPEG 接收进程。
+
+### 下视图方向约定（2026-12-23）
+
+以重新摆正的练习本封面文字上方为机头。5 帧中[原图](../logs/261223/k230/aligned-raw.jpg)文字倒置，中央图案右侧长边与竖直方向偏差约 0.4° 以内，采用 180° 旋转。原始像素 (u,v) 映射为 (1919−u,1079−v)。[校正图](../logs/261223/k230/aligned-up.jpg) 上为机头，下为机尾，右为机体右侧。安装或传感器翻转设置变化后须复测。
+
+Jetson 将 `~/uav/config/k230-camera` 加入 Python 模块路径，使用 [body_frame.py](../config/k230-camera/body_frame.py)。快照和 MJPEG 保持原始 1920×1080。解码后调用 `body_frame.nose_up(frame)` 一次，输出同尺寸，无裁切或补边。也可直接检测原图，对原始像素点调用 `body_frame.nose_up_pixels(points)`，勿重复旋转。校正像素 (u,v) 相对图像中心的前、右偏移分别为 539.5−v、u−959.5 像素。仅确定平面朝向，图像中心不代表已标定光心或机体原点，米制定位仍需内参、畸变和安装外参。
+
+### 采集与传输
 
 - Jetson 的 `k230-camera.service` 开机启动，连接 K230 后通过 CanMV 协议在运行内存加载 `config/k230-camera/camera.py`。GC2093 采集模式为 1920×1080、60 FPS，传感器输出绑定到虚拟显示的视频层，由板端 JPEG 编码和 USB 传输，Jetson 收到约 30 FPS。K230 端无需运行本地屏幕预览、目标识别或融合。镜头朝下固定后，画面即为机体下方视角。设备暂离时接收端停止提供旧帧并自动重试。
 - 台架观察到旧版直接对 YUV 帧调用 `compress_for_ide()` 时有紫绿偏色、重影和底部噪点。改用传感器到虚拟显示的视频层后，1080p 实拍画面恢复正常。1080p60 采集和 1280×960@90 采集的 USB 实收均约 30 FPS。JPEG 质量 95 的测试未输出有效帧，当前采用 85。[CanMV USB 图像说明](https://www.kendryte.com/k230_canmv/en/main/faq.html)
@@ -257,3 +285,26 @@ EX1 的虚拟传感器、Gazebo 电机桥接和自动测试航线只供台架使
 Jetson 的 lio、mission 在本机 ROS 发现范围内运行。默认使用 [EX3 连续时钟覆盖层](../Experiment/EX3/README.md)，MAVLink 里程计发送时间也使用固定纪元与单调时钟差。动态过滤实验仅在显式启用时参与配准。不得用时钟修复代替处理真实丢帧、动态遮挡或移动外参误差。
 
 Jetson 的 NetworkManager 只自动连接指定手机热点，保留原配置手动选择。热点密码保存在设备受限配置中。USB 调试与机载雷达以太网独立。跨网调试使用[私网 SSH](../setup/remote/README.md)，飞控串口保持板端独占。
+
+### EX5 单次制动试验
+
+板端回归时将 verify_handoff.py、test_brake.py 与 brake.kmgr 放到隔离的配套安装副本内，在 ROS 环境中运行 verify_handoff.py。模拟 SA 提前 0.9 秒及启动时 SA 已高，检查主循环只向模拟接口发出允许的零速度预发送。
+
+使用 [EX5 任务包](../Experiment/preEX/EX5/README.md) 的 ex5.sh check-install 验证，install 安装。使用脚本输出的临时目录中的 kamome 校验和发布配套 brake.kmgr。通用解释器不接受 brake_test()。只在发布时启动，服务重启或任务退出不会自动重跑。用开发机 `./kamome watch` 查看状态，核对制动悬停、原路返回、起点降落及最终上锁。日志记录实物触发来源、位置、高度、水平速度和目标，保留 .klog 回放。
+
+### EX5 平地可见障碍地面验证
+
+在开发机仓库根目录运行 `./kamome status` 核对无已保存任务。空闲时用 `bash taskmgr/ctl start lio` 启动独立建图。已在运行 lio 时直接执行 `python3 Experiment/preEX/EX5/watch_observed.py`。使用 SSH 别名 kamome-jetson 运行已安装的 observed.py。本机网页只监听回环地址，实时报告写入 temp/observed-时间.jsonl。Ctrl+C 关闭监看，独立 LIO 继续运行。重新启动监看会新建地图，刷新网页保留地图。原有点云预览与 .klog 回放入口不变。
+
+保持静止采集，先看过滤前后读数。让固定目标进入雷达可见范围，分别核对实时触发、累计地图触发和模拟航段提示。地图仅在有穿透证据时清除对应格。人员进入也可能留下历史占用。数据过期或定位中断时停止判读，检查状态后重新采集。详见 [EX5 现场验证](../Experiment/preEX/EX5/README.md)。
+
+### EX5 自适应地面估计验证
+
+2026-12-22 部署时，原 cross-08.kmgr 备份在 Jetson 的 ~/uav/temp/ground.MrabMEVc/current.kmgr，旧 Taskmgr 在 ~/uav/temp/EX5.rVvR40YZ/before。仅在已上锁落地且独立 LIO 运行、PX4 串口空闲时，使用 Jetson 的 ~/uav/taskmgr 作为工作目录，执行下列只读验证。验证程序和任务副本在本次验证目录内，不会发布航线。重新部署时从开发机 Experiment/preEX/EX5 复制 verify_ground.py 与 cross-08.kmgr 到同一个独立目录并替换路径。
+
+```bash
+source ./lio-env.sh
+PYTHONPATH="$PWD:$PYTHONPATH" ../.venv/bin/python ../temp/adaptive.B6cXuVjb/verify_ground.py
+```
+
+输出包含有效样本、拟合窗数、通过窗数、ToF 波动、平面截距、支持方向、残差、内点比例和耗时。传感器采样成功并不表示通过飞行检查。参见 [EX5](../Experiment/preEX/EX5/README.md)。

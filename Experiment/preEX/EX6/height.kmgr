@@ -1,0 +1,10 @@
+// EX6 原地变高，起飞点和航向保持不变。
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+altitude_to(1.6m, 0.8m);
+hold(3s);
+altitude_to(0.8m, 0.8m);
+hold(3s);
+land();
+wait_for_lock();

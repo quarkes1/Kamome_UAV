@@ -1,0 +1,91 @@
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -26,7 +26,9 @@
+ 
+ def run(plan, inspect=False, observe=False, dry=False):
+     observation_seconds = 180 if "--survey" in sys.argv and observe else 25
+-    from sphere import Mount, hazard, GroundReference
++    from sphere import Mount, GroundReference, hazard
++    from obstacle_map import Memory
++    memory = Memory()
+     mount = None
+     if plan.route and not (inspect or observe or dry):
+         import json
+@@ -87,6 +89,11 @@
+         try:
+             if ev.forward(c.mav,stamp,(p.x,p.y,p.z),(q.w,q.x,q.y,q.z)):
+                 record('lio',(p.x,p.y,p.z))
++                if reference:
++                    sec,ns=stamps['cloud']
++                    scan_time=sec+ns*1e-9
++                    if abs(stamp-scan_time)<.13:
++                        memory.observe(scan_time,data['points'],(p.x,p.y,p.z,q.w,q.x,q.y,q.z))
+                 if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
+                     position,yaw,roll,pitch = lio_pose(p,q)
+                     phase = 'land' if landing else controller.phase
+@@ -96,6 +103,19 @@
+             if controller or edge:
+                 raise
+             print(str(exc),flush=True)
++    def map_check(rise, radius=.8):
++        sec,ns=stamps['cloud']
++        if memory.fault:
++            return memory.fault
++        if memory.last is None or abs(sec+ns*1e-9-memory.last)>.16:
++            return '等待点云和定位同步'
++        # The newest raw scan may precede its matching odometry callback.
++        if memory.scan is not data['points']:
++            issue = hazard(data['points'], mount, (up[0],-up[1],up[2]),
++                           data['lio'][2]-memory.anchor[2], rise, radius)
++            if issue and issue != '下方地面覆盖不足':
++                return issue
++        return memory.check(mount,rise,radius)
+     node.create_subscription(Odometry,'/Odometry',odom,qos_profile_sensor_data)
+     gate = Trigger()
+     start = clock()
+@@ -329,19 +349,24 @@
+                 reason=f'无运动指令 · 雷达 {count} 点 · ToF {tof:.2f} m'
+                 continue
+             if plan.route and not dry and not controller:
++                moved = memory.pose is not None and math.dist(memory.pose[0],memory.anchor)>.08
++                if (memory.fault or moved) and not armed and on_ground and not sa and not sd:
++                    memory = Memory()
++                    reference.reset()
++                    baseline.clear()
+                 if (not armed and on_ground and not sa and not sd and mode==2 and channels[2]<1100
+                         and math.hypot(pos.vx,pos.vy,pos.vz)<.08
+                         and math.hypot(att.rollspeed,att.pitchspeed,att.yawspeed)<.08):
+-                    sec,ns = stamps['cloud']
+                     first = reference.mount is None
+-                    mount = reference.observe(sec+ns*1e-9, data['points'], (up[0],-up[1],up[2]))
+-                    if first and mount:
++                    if memory.pose is not None:
++                        mount = reference.observe(memory.last, memory.scan, memory.pose[1][2])
++                    if first and reference.mount:
+                         print(f'地面标定 光心高度 {mount.ground_height:.3f} m',flush=True)
+                 elif not armed:
+                     reference.reset()
+                     mount = None
+                 problem = ('等待静止地面多帧标定' if reference.mount is None else
+-                           hazard(data['points'], mount, (up[0],-up[1],up[2]), 0., 0.))
++                           map_check(0.))
+                 if problem:
+                     if edge or gate.since is not None:
+                         raise RuntimeError('交接前球形检查失败 · '+problem)
+@@ -400,7 +425,6 @@
+                         print(f'点云记录启动失败 {exc}',flush=True)
+                 if plan.route:
+                     route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
+-                    lidar_zero = data['lio'][2]
+                 t0=sum(baseline)/len(baseline)
+                 ground()
+                 continue
+@@ -421,7 +445,7 @@
+             if route:
+                 action, args = plan.route[route.index]
+                 radius = args[2] if action=='move_to' else .8
+-                problem = hazard(data['points'], mount, (up[0],-up[1],up[2]), data['lio'][2]-lidar_zero, tof-t0, radius)
++                problem = map_check(tof-t0,radius)
+                 ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref,problem=problem)
+             if height_log is not None:
+                 try:

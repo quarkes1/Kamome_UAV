@@ -81,6 +81,8 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
                     position,yaw,roll,pitch = lio_pose(p,q)
                     phase = 'land' if landing else controller.phase
+                    if phase == 'route':
+                        phase = 'return' if route.orbit and route.orbit.returning else plan.route[route.index][0]
                     recorder.push(clock(),position,yaw,data['points'],phase,roll,pitch)
         except ValueError as exc:
             seen.pop('lio',None)
@@ -101,7 +103,7 @@ def run(plan, inspect=False, observe=False, dry=False):
     last_cloud = None
     limits = {'HEARTBEAT':1.6,'RC_CHANNELS':.28,'EXTENDED_SYS_STATE':.8,
               'LOCAL_POSITION_NED':.35,'ESTIMATOR_STATUS':1.6,'ATTITUDE':.3,
-              'BATTERY_STATUS':3.,'DISTANCE_SENSOR':.45,'cloud':.35,'imu':.15}
+              'BATTERY_STATUS':3.,'cloud':.35,'imu':.15}
     if not inspect:
         limits['lio']=.35
     def ground():
@@ -125,8 +127,18 @@ def run(plan, inspect=False, observe=False, dry=False):
         nan=float('nan')
         c.mav.command_long_send(1,1,m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
     voltage_log = height_log = None
+    camera = ulog = None
     try:
         if not (inspect or observe):
+            ulog_dir = os.getenv('KAMOME_ULOG_DIR')
+            if ulog_dir and not dry:
+                from ulog import ULogStream
+                ulog = ULogStream(c, m, ulog_dir)
+            if plan.landmark and not dry:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Experiment/landmark/search'))
+                from flat_route import FlatRoute
+                from live_camera import LiveCamera, Pose
+                camera = LiveCamera()
             try:
                 log_dir = Path.home() / '.local/state/kamome/voltage'
                 log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -140,7 +152,7 @@ def run(plan, inspect=False, observe=False, dry=False):
                     height_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                     height_log = (height_dir / f'{time.time_ns()}-{os.getpid()}.csv').open('x', buffering=1)
                     height_log.write('monotonic_s,phase,target_m,px4_up_m,tof_raw_cm,tof_up_m,control_up_m,'
-                                     'control_v_mps,px4_vz_mps,tof_age_s,stable_since,hold_since\n')
+                                     'control_v_mps,px4_vz_mps,tof_age_s,stable_since,hold_since,lio_up_m\n')
                 except OSError as exc:
                     print(f'无法打开定高记录：{exc}', flush=True)
         while True:
@@ -152,6 +164,8 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if (x.get_srcSystem(),x.get_srcComponent())!=(1,1):
                     continue
                 key=x.get_type()
+                if ulog:
+                    ulog.receive(x, key, clock())
                 if key == 'DISTANCE_SENSOR' and x.orientation!=25:
                     continue
                 if dry:
@@ -178,7 +192,7 @@ def run(plan, inspect=False, observe=False, dry=False):
                     print('PX4',x.text,flush=True)
                 if key=='SERVO_OUTPUT_RAW' and x.port==0:
                     record('pwm',tuple(getattr(x,f'servo{i}_raw') for i in range(5,9)))
-                if key in limits:
+                if key in limits or key == 'DISTANCE_SENSOR':
                     record(key,x)
             now=clock()
             if now<tick:
@@ -221,6 +235,8 @@ def run(plan, inspect=False, observe=False, dry=False):
             armed=bool(hb and hb.base_mode & 128)
             mode=hb.custom_mode>>16 if hb else 0
             on_ground=fresh('EXTENDED_SYS_STATE',.8) and data['EXTENDED_SYS_STATE'].landed_state==1
+            if ulog:
+                ulog.tick(now, fresh('HEARTBEAT',1.6) and not armed and on_ground and mode==2)
             if dry and bench_done:
                 reason='已停止目标，等待人工上锁和开关复位'
                 if fresh('HEARTBEAT',1.6) and not armed and on_ground and mode==2 and fresh('RC_CHANNELS',.28):
@@ -272,7 +288,8 @@ def run(plan, inspect=False, observe=False, dry=False):
             good_pos=position_valid(flags)
             up=(-math.sin(att.pitch),math.sin(att.roll)*math.cos(att.pitch),
                 math.cos(att.roll)*math.cos(att.pitch))
-            tof=data['DISTANCE_SENSOR'].current_distance*.01*up[2]
+            range_cm = data['DISTANCE_SENSOR'].current_distance if fresh('DISTANCE_SENSOR',.45) else None
+            tof = range_cm*.01*up[2] if range_cm is not None else math.nan
             im=data['imu']
             # Sensor X/Y are reversed relative to body FLU. PX4 roll/pitch use FRD.
             normal=up
@@ -291,10 +308,14 @@ def run(plan, inspect=False, observe=False, dry=False):
                               f' · 电池 ID {battery.id}')
             if not permit:
                 errors.append('遥控联锁')
+            if ulog and not controller and not ulog.ready(now):
+                errors.append(ulog.error or '等待 PX4 ULog 流')
+            if camera and not controller and not camera.ready(now):
+                errors.append('等待 K230 连续新帧')
             if count < 100:
                 errors.append('点云有效点不足')
-            if not .04<tof<2.3 or not up[2]>.96 or not math.isfinite(az):
-                errors.append('测距或姿态')
+            if not up[2]>.96 or not math.isfinite(az):
+                errors.append('姿态或加速度')
             if errors:
                 if gate.low:
                     print('条件变化',errors,flags,tof,b,channels,flush=True)
@@ -316,9 +337,10 @@ def run(plan, inspect=False, observe=False, dry=False):
                 reason=f'无运动指令 · 雷达 {count} 点 · ToF {tof:.2f} m'
                 continue
             if not controller and not edge:
-                if not armed and on_ground and not sa and not sd and mode==2 and channels[2]<1100:
+                if (not armed and on_ground and not sa and not sd and mode==2 and channels[2]<1100
+                        and fresh('lio',.35)):
                     if last_cloud != stamps['cloud']:
-                        baseline.append(tof)
+                        baseline.append(data['lio'][2])
                         baseline=baseline[-12:]
                         last_cloud=stamps['cloud']
                 elif not armed and (sd or not on_ground):
@@ -360,13 +382,14 @@ def run(plan, inspect=False, observe=False, dry=False):
                 origin=(pos.x,pos.y,pos.z)
                 controller=Vertical(plan,now)
                 if not dry:
-                    try:
-                        recorder = Recorder(Path.home()/'.local/state/kamome/maps'/f'{time.time_ns()}.klog')
-                    except (RuntimeError, OSError) as exc:
-                        print(f'点云记录启动失败 {exc}',flush=True)
+                    recorder = Recorder(Path.home()/'.local/state/kamome/maps'/f'{time.time_ns()}.klog')
                 if plan.route:
-                    route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
-                t0=sum(baseline)/len(baseline)
+                    route_type = FlatRoute if camera else Route
+                    route = route_type(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
+                    if camera:
+                        route.site_verified = plan.route[-1][1]
+                t0=tof
+                lio0=sum(baseline)/len(baseline)
                 ground()
                 continue
             if dry:
@@ -380,29 +403,55 @@ def run(plan, inspect=False, observe=False, dry=False):
                 continue
             if now-controller.start > 5 and controller.h < .08 and controller.phase=='takeoff':
                 raise RuntimeError('未观察到离地，结束目标流')
-            if (not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65) or abs(origin[2]-pos.z-(tof-t0))>.35:
+            if not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65:
                 raise RuntimeError('位置偏离')
-            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
+            lio_up = data['lio'][2]-lio0
+            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,lio_up=lio_up)
             if route:
-                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,tof-t0,ref)
+                if camera:
+                    pose = Pose(now, complex(pos.x, pos.y), att.yaw, controller.h,
+                                max(abs(att.roll), abs(att.pitch)) < math.radians(8))
+                    camera.pose = pose
+                    route.cloud_stamp = seen['cloud']
+                    route.observation = camera.observation(pose)
+                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],controller.h,ref)
             if height_log is not None:
                 try:
-                    height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
-                                     f'{origin[2]-pos.z:.9f},{data["DISTANCE_SENSOR"].current_distance},'
+                    height_log.write(f'{now:.6f},{controller.phase},{route.height if route else plan.height},'
+                                     f"{origin[2]-pos.z:.9f},{range_cm if range_cm is not None else ''},"
                                      f'{tof-t0:.9f},{controller.h:.9f},{controller.v:.9f},{pos.vz:.9f},'
-                                     f'{now-seen["DISTANCE_SENSOR"]:.6f},'
-                                     f'{controller.stable or ""},{controller.hold or ""}\n')
+                                     f"{now-seen.get('DISTANCE_SENSOR', math.nan):.6f},"
+                                     f'{controller.stable or ""},{controller.hold or ""},{lio_up:.9f}\n')
                 except OSError as exc:
                     print(f'定高记录写入失败：{exc}', flush=True)
                     height_log.close()
                     height_log = None
-            reason=f'{controller.phase} · {controller.h:.2f} m · {count} 点'
+            phase = controller.phase
+            if route and phase == 'route':
+                phase = plan.route[route.index][0]
+                if camera and phase == 'landmark_search' and hasattr(route, 'search'):
+                    state = route.search.phase
+                    phase = '地标任务保持位置，请人工接管' if state == 'takeover' else f'地标任务 {state}'
+                elif route.wait_clear is not None:
+                    phase = '下方受阻，等待净空或人工接管'
+                elif route.orbit and route.orbit.returning:
+                    phase = '返航受阻，等待净空或人工接管' if route.orbit.paused else '沿弧返航'
+            reason=f'{phase} · {controller.h:.2f} m · {count} 点'
             if controller.phase=='land':
                 land()
                 landing=now
             else:
                 send(ref)
     finally:
+        if ulog:
+            try:
+                ulog.close()
+            except OSError as exc:
+                print(f'ULog 收尾失败：{exc}', flush=True)
+        if camera:
+            camera.close()
+        if recorder:
+            recorder.close()
         if height_log is not None:
             height_log.close()
         if voltage_log is not None:
@@ -410,8 +459,6 @@ def run(plan, inspect=False, observe=False, dry=False):
         c.close()
         node.destroy_node()
         rclpy.try_shutdown()
-        if recorder:
-            recorder.close()
 
 
 if __name__=='__main__':

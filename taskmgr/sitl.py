@@ -3,6 +3,8 @@ import os
 import math
 import cmath
 from route import Route, wrap
+from virtual import room_scan, chair_scan
+from klog import Recorder
 import sys
 import time
 from pathlib import Path
@@ -60,6 +62,7 @@ def run(plan):
         assert g.wait(15,lambda:lio.ev.accepted is not None), 'no valid FAST-LIO2 odometry'
         g.log(f'FAST-LIO2 samples={lio.ev.samples}, no ground-truth injection')
         g.wait(4)
+    assert g.wait(10,lambda:g.mode()==(False,2,0)), 'manual altitude mode unavailable'
     g.set_switch(0,True)
     assert g.wait(6,lambda:g.mode()==(True,2,0))
     origin=g.local
@@ -83,10 +86,24 @@ def run(plan):
     peak=0.
     max_xy=0.
     start_xy=g.pose[:2]
-    route = Route(plan, origin[:2], g.yaw, c.start, g.log) if plan.route else None
+    camera_scene = None
+    route_type = Route
+    if plan.landmark:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Experiment/landmark/search'))
+        from flat_route import FlatRoute
+        from sitl_scene import LandmarkScene
+        route_type = FlatRoute
+        camera_scene = LandmarkScene(os.getenv('KAMOME_LANDMARK_SITL', 'recovery'), g.log)
+    route = route_type(plan, origin[:2], g.yaw, c.start, g.log) if plan.route else None
+    if camera_scene:
+        route.site_verified = plan.route[-1][1]
+    chair = any(n=='orbit_front' for n,_ in plan.route)
     heading0 = true_yaw()
+    blocked = os.getenv('EX5_POSTS') == '1'
     if route:
         g.log(f'heading PX4={g.yaw} truth={heading0}')
+    lower_since = None
+    max_height_error = 0.
     while c.phase!='land':
         g.step()
         now=time.monotonic()
@@ -96,7 +113,7 @@ def run(plan):
         h=g.height()
         peak=max(peak,h)
         max_xy=max(max_xy, __import__('math').dist(start_xy,g.pose[:2]))
-        assert max_xy < (1.8 if route else .4), 'excessive horizontal drift'
+        assert max_xy < (route.radius_limit if route else .4), 'excessive horizontal drift'
         if lio and os.getenv('KAMOME_TEST_LOSS')=='1' and h>.55:
             g.step=original_step
             g.goal=None
@@ -109,13 +126,47 @@ def run(plan):
         cloud,az,tof,image=sensors(h,imu_sample[1],*g.pose[:2])
         if now-c.start>5 and c.h<.08 and c.phase=="takeoff":
             raise RuntimeError("no liftoff within five seconds")
-        ref=c.step(now,origin[2]-g.local[2],tof-.16,az,velocity_up=-g.local_vz)
+        drift = 0.
+        search = getattr(route, 'search', None)
+        if camera_scene and camera_scene.scenario == 'height-drift' and search:
+            drift = min(.25, .012*(now-search.start))
+        local_up = origin[2]-g.local[2]-drift
+        max_height_error = max(max_height_error, abs(local_up-(tof-.16)))
+        ref=c.step(now,local_up,tof-.16,az,velocity_up=-g.local_vz,
+                   lio_up=h)
         if route:
             p = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
             psi = wrap(true_yaw()-heading0)
-            ref = route.update(now,c,g.local[:2],g.yaw,h,ref)
+            points = (chair_scan(p,psi,h,os.getenv('EX6_SCENE','normal')) if chair
+                      else room_scan(p, psi, blocked))
+            if os.getenv('EX6_SCENE')=='below' and route.index==2:
+                if lower_since is None:
+                    lower_since = now
+                if now-lower_since < 3:
+                    import numpy as np
+                    patch = np.array([[.16,.18,.20,.22],[0.]*4,[.55-h]*4])
+                    points = np.concatenate((points,patch),axis=1)
+            if recorder:
+                name = plan.route[route.index][0] if c.phase=='route' else c.phase
+                if route.orbit and route.orbit.returning:
+                    name = 'return'
+                recorder.push(now,(p.real,p.imag,h),psi,points,name)
+            if camera_scene:
+                assert max(abs(p.real), abs(p.imag)) < 1 and h < 1.6
+                points = camera_scene.inputs(route, now, p, psi, h, points)
+            ref = route.update(now,c,g.local[:2],g.yaw,points,c.h,ref)
             x,y,angle = route.target
-            g.goal=(x,y,origin[2]-ref,angle)
+            # Undo the injected local-frame offset at the simulator interface.
+            g.goal=(x,y,origin[2]-ref-drift,angle)
+            if camera_scene and camera_scene.phase(route, now) == 'takeover':
+                assert camera_scene.scenario == 'takeover'
+                assert c.phase == 'route' and abs(complex(x,y)-complex(*g.local[:2])) < .01
+                assert g.wait(1) and g.mode() == (True,6,0)
+                g.set_switch(3,False)
+                g.goal = None
+                assert g.wait(3,lambda:g.mode() == (True,2,0))
+                g.log('manual takeover: SD low, setpoint stream stopped, PX4 Altitude confirmed')
+                return
             g.log(f'trace {route.index} {p.real:.4f} {p.imag:.4f} {h:.3f} {math.degrees(psi):.2f} {c.h:.3f}')
         else:
             g.goal=(*origin[:2],origin[2]-ref)
@@ -128,14 +179,34 @@ def run(plan):
     nan=float('nan')
     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
     g.goal=None
-    assert g.wait(25,lambda:not g.mode()[0]) and abs(g.height())<.15
+    def disarmed():
+        if recorder and route:
+            pos = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
+            yaw = wrap(true_yaw()-heading0)
+            z = g.height()
+            scan = chair_scan(pos,yaw,z,os.getenv('EX6_SCENE','normal')) if chair else room_scan(pos,yaw,blocked)
+            recorder.push(time.monotonic(),(pos.real,pos.imag,z),yaw,scan,'land')
+        return not g.mode()[0]
+    assert g.wait(25,disarmed) and abs(g.height())<.15
     if route:
-        g.log(f'landed error={math.dist(start_xy,g.pose[:2]):.4f}')
-        assert math.dist(start_xy,g.pose[:2]) < .15
+        if camera_scene:
+            if camera_scene.scenario == 'height-drift':
+                assert max_height_error > .20 and route.search.landed_on == 'book'
+                g.log(f'raw vertical discrepancy peaked at {max_height_error:.3f} m')
+            position = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
+            error = abs(position-camera_scene.target)
+            yaw_error = abs(wrap(true_yaw()-heading0-camera_scene.yaw))
+            assert yaw_error < math.radians(8)
+            g.log(f'final yaw error={math.degrees(yaw_error):.2f}')
+        else:
+            error = math.dist(start_xy,g.pose[:2])
+        g.log(f'landed error={error:.4f}')
+        assert error < .15
     g.log(f'lock height={g.height()} peak={peak} max_xy={max_xy:.3f} points={len(cloud)} camera={len(image)}')
 
 
 if __name__=='__main__':
+    recorder = Recorder(os.environ['KAMOME_KLOG']) if os.getenv('KAMOME_KLOG') else None
     if os.getenv('KAMOME_LIO_SIM')=='1':
         from sim_link import Link
         lio=Link()
@@ -148,5 +219,7 @@ if __name__=='__main__':
     finally:
         g.node.unsubscribe('/world/default/dynamic_pose/info')
         g.link.close()
+        if recorder:
+            recorder.close()
         if lio:
             lio.close()

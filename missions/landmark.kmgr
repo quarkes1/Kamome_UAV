@@ -1,0 +1,8 @@
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+altitude_to(1.45m);
+hold(2s);
+landmark_search(flat_site);
+land();
+wait_for_lock();

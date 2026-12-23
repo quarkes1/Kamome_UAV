@@ -1,0 +1,3 @@
+transitions [('patrol', 0.02609369899982994), ('search', 60.12020645099983), ('takeover', 90.12675220399979)]
+ticks 897 max gap 0.12270327499982159 max cloud age 0.11532753500023318
+active search 30.006545752999955 virtual descent absent

@@ -1,0 +1,28 @@
+--- a/taskmgr/service.py
++++ b/taskmgr/service.py
+@@ -45,6 +45,7 @@
+ 
+ 
+ TASKS = {
++    "landmark_probe": ["bash", "-c", "source ./lio-env.sh && exec ../.venv/bin/python -u ../Experiment/landmark/search/probe.py"],
+     "mission": ["bash", "-c", 'source ./lio-env.sh && exec ../.venv/bin/python -u flight.py "$1" "$2"', "kmgr", str(MISSION), "--dry" if PROFILE == "bench" else "--mission"],
+     "check": ["python3", "-u", "worker.py", "check"],
+     "lio": ["bash", "-c", 'source ./lio-env.sh && exec python3 -u worker.py lio'],
+@@ -128,7 +129,7 @@
+ 
+     def start(self, task):
+         with self.lock:
+-            if task not in TASKS or self.proc:
++            if task not in TASKS or self.proc or (task=="landmark_probe" and (MISSION.exists() or self.recovery)):
+                 return False
+             self.stop_recovery()
+             p = subprocess.Popen(TASKS[task], cwd=ROOT, stdout=subprocess.PIPE,
+@@ -198,7 +199,7 @@
+             code = self.proc.poll()
+             if code is not None:
+                 completed = self.task == "mission" and code == 0
+-                self.stop(self.run, None if completed else f"进程退出 {code}")
++                self.stop(self.run, None if completed or (self.task=="landmark_probe" and code==0) else f"进程退出 {code}")
+                 if completed:
+                     self.prepare()
+             elif time.monotonic() - (self.last or self.started) > (3 if self.last else 15):

@@ -1,0 +1,630 @@
+diff --git a/config/rc-ground-interlock/gazebo_check.py b/config/rc-ground-interlock/gazebo_check.py
+index 2204296..fe5ac4e 100644
+--- a/config/rc-ground-interlock/gazebo_check.py
++++ b/config/rc-ground-interlock/gazebo_check.py
+@@ -16,7 +16,7 @@ node = Node()
+ pose = None
+ base_z = None
+ heartbeat = None
+-local = local_vz = None
++local = local_vz = yaw = None
+ ack = None
+ last_mode = None
+ last_gcs = 0.0
+@@ -65,6 +65,9 @@ def step():
+     if goal == "ground":
+         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                     0xDC7, *([0.0] * 11))
++    elif goal is not None and len(goal) == 4:
++        link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
++                                                    0x9F8, *goal[:3], *([0.0]*6), goal[3], 0.)
+     elif goal is not None:
+         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                     0xDF8, *goal, *([0.0] * 8))
+@@ -81,6 +84,9 @@ def step():
+         elif kind == "EXTENDED_SYS_STATE":
+             global landed_state
+             landed_state = msg.landed_state
++        elif kind == "ATTITUDE":
++            global yaw
++            yaw = msg.yaw
+         elif kind == "LOCAL_POSITION_NED":
+             local = (msg.x, msg.y, msg.z)
+             local_vz = msg.vz
+diff --git a/kamome b/kamome
+index e71ba8e..00e71d4 100755
+--- a/kamome
++++ b/kamome
+@@ -9,7 +9,7 @@ import sys
+ 
+ root = Path(__file__).resolve().parent
+ sys.path.insert(0, str(root/'taskmgr'))
+-from kmgr import parse
++from kmgr import read_mission
+ 
+ def flight_timeline(events):
+     labels = {
+@@ -76,12 +76,10 @@ if args.action in ('status','health','clear','prepare'):
+     if args.file:
+         p.error('此操作不需要文件')
+     sys.exit(subprocess.call([root/'taskmgr/ctl',args.action]))
+-if not args.file or args.file.suffix != '.kmgr':
++if not args.file:
+     p.error('需要 .kmgr 文件')
+ try:
+-    with args.file.open('rb') as f:
+-        raw = f.read(4097)
+-    plan = parse(raw.decode())
++    raw, plan = read_mission(args.file)
+ except (ValueError,OSError) as exc:
+     p.error(str(exc))
+ print(f'校验通过 · 高度 {plan.height:g} m · 稳定保持 {plan.seconds:g} s',flush=True)
+diff --git a/missions/hover.kmgr b/missions/hover.kmgr
+index c7e4190..d267184 100644
+--- a/missions/hover.kmgr
++++ b/missions/hover.kmgr
+@@ -1,6 +1,6 @@
+-# 相对起飞点 0.8 米，稳定后保持 3 秒
+-lidar
+-takeoff 0.8m
+-hold 3s
+-land
+-lock
++// 相对起飞点 0.8 米，稳定后保持 3 秒
++lidar_init();
++takeoff(0.8m);
++hold(3s);
++land();
++wait_for_lock();
+diff --git a/ptaskmgr b/ptaskmgr
+index e43773d..9bc1f16 100755
+--- a/ptaskmgr
++++ b/ptaskmgr
+@@ -6,7 +6,7 @@ import sys
+ 
+ root = Path(__file__).resolve().parent
+ sys.path.insert(0, str(root/'taskmgr'))
+-from kmgr import parse,bench_check
++from kmgr import read_mission,bench_check
+ from virtual import simulate
+ 
+ p = argparse.ArgumentParser()
+@@ -18,11 +18,8 @@ backend.add_argument('--sitl',action='store_true',help='本机 PX4 + Gazebo，
+ backend.add_argument('--model',action='store_true',help='纯软件，无设备访问')
+ backend.add_argument('--unpowered',action='store_true',help='EX2 电调断电预演')
+ args = p.parse_args()
+-if args.file.suffix != '.kmgr':
+-    p.error('需要 .kmgr 文件')
+ try:
+-    with args.file.open('rb') as f:
+-        plan = parse(f.read(4097).decode())
++    _, plan = read_mission(args.file)
+     if not args.model and not args.sitl and not args.lio_sitl:
+         bench_check(plan)
+ except (ValueError,OSError) as exc:
+@@ -32,6 +29,14 @@ if args.sitl or args.lio_sitl:
+     os.environ['LINK_CASE']='kmgr'
+     os.execvp('bash',['bash',str(root/'config/rc-ground-interlock/run-gazebo.sh'),str(args.file.resolve())])
+ if args.model:
++    if plan.route:
++        try:
++            import numpy
++        except ImportError:
++            runtime = root/'.venv-px4/bin/python'
++            if not runtime.is_file() or Path(sys.executable) == runtime:
++                p.error('航线模型需要 NumPy，请准备 .venv-px4')
++            os.execv(runtime, [str(runtime), *sys.argv])
+     import json
+     print(json.dumps(simulate(plan)))
+     sys.exit()
+diff --git a/taskmgr/flight.py b/taskmgr/flight.py
+index 5071b22..5efb4d2 100644
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -8,11 +8,12 @@ import sys
+ import time
+ from ev import ExternalVision
+ from nav_msgs.msg import Odometry
+-from kmgr import parse, Trigger, Vertical, position_valid
++from kmgr import read_mission, Trigger, Vertical, position_valid
+ 
+ os.environ['MAVLINK20']='1'
+ from pymavlink import mavutil
+ from cloud import scan, unpack
++from route import Route
+ import rclpy
+ from rclpy.qos import qos_profile_sensor_data
+ from livox_ros_driver2.msg import CustomMsg
+@@ -36,7 +37,10 @@ def run(plan, inspect=False, observe=False, dry=False):
+         stamp = struct.unpack_from('<iI',raw,4)
+         if stamp > stamps.get('cloud',(0,0)):
+             stamps['cloud'] = stamp
+-            record('cloud',scan(unpack(raw)))
++            points = unpack(raw)
++            record('cloud',scan(points))
++            if plan.route:
++                data['points'] = points
+     def imu(msg):
+         stamp = (msg.header.stamp.sec,msg.header.stamp.nanosec)
+         if stamp > stamps.get('imu',(0,0)):
+@@ -82,7 +86,7 @@ def run(plan, inspect=False, observe=False, dry=False):
+     gate = Trigger()
+     start = clock()
+     tick = status = 0.
+-    origin = controller = landing = edge = None
++    route = origin = controller = landing = edge = None
+     reason = '等待数据'
+     bench_done = False
+     if dry:
+@@ -103,6 +107,11 @@ def run(plan, inspect=False, observe=False, dry=False):
+     def send(ref):
+         if inspect or observe or dry:
+             raise RuntimeError('禁止运动目标')
++        if route:
++            x,y,yaw = route.target
++            c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
++                1,1,m.MAV_FRAME_LOCAL_NED,0x9F8,x,y,origin[2]-ref,*([0.]*6),yaw,0.)
++            return
+         c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
+             1,1,m.MAV_FRAME_LOCAL_NED,0xDF8,origin[0],origin[1],origin[2]-ref,*([0.]*8))
+     def land():
+@@ -265,7 +274,7 @@ def run(plan, inspect=False, observe=False, dry=False):
+             az=(im.x*normal[0]+im.y*normal[1]+im.z*normal[2]-1.)*9.80665
+             count,front=data['cloud']
+             errors=[]
+-            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz))):
++            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz,att.yaw))):
+                 errors.append('定位无效')
+             # Keep the ground threshold until PX4 confirms airborne Offboard.
+             airborne_mission = (not dry and controller is not None and armed and mode == 6
+@@ -345,6 +354,8 @@ def run(plan, inspect=False, observe=False, dry=False):
+                     continue
+                 origin=(pos.x,pos.y,pos.z)
+                 controller=Vertical(plan,now)
++                if plan.route:
++                    route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
+                 t0=sum(baseline)/len(baseline)
+                 ground()
+                 continue
+@@ -359,9 +370,11 @@ def run(plan, inspect=False, observe=False, dry=False):
+                 continue
+             if now-controller.start > 5 and controller.h < .08 and controller.phase=='takeoff':
+                 raise RuntimeError('未观察到离地，结束目标流')
+-            if math.hypot(pos.x-origin[0],pos.y-origin[1])>.65 or abs(origin[2]-pos.z-(tof-t0))>.35:
++            if (not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65) or abs(origin[2]-pos.z-(tof-t0))>.35:
+                 raise RuntimeError('位置偏离')
+             ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
++            if route:
++                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref)
+             if height_log is not None:
+                 try:
+                     height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
+@@ -400,7 +413,10 @@ if __name__=='__main__':
+     args=parser.parse_args()
+     if args.survey and not args.observe:
+         parser.error("survey requires observe")
+-    plan=parse(args.plan.read_text())
++    try:
++        _, plan = read_mission(args.plan)
++    except (OSError, ValueError) as exc:
++        parser.error(str(exc))
+     driver=subprocess.Popen(['python3','-u','worker.py','lio'],stdout=subprocess.DEVNULL)
+     try:
+         run(plan,args.inspect,args.observe,args.dry)
+diff --git a/taskmgr/kmgr.py b/taskmgr/kmgr.py
+index c65514d..6fd9b1d 100644
+--- a/taskmgr/kmgr.py
++++ b/taskmgr/kmgr.py
+@@ -1,4 +1,4 @@
+-"""KAMOME v1. This module has no device access or dynamic code execution."""
++"""KAMOME mission compiler and flight controllers. This module has no device access or dynamic code execution."""
+ from dataclasses import dataclass
+ import math
+ import re
+@@ -8,32 +8,96 @@ import re
+ class Plan:
+     height: float
+     seconds: float
++    route: tuple = ()
++
++
++def _no_args(text):
++    if text:
++        raise ValueError('不接受参数')
++
++
++def _quantity(text, unit, minimum, maximum):
++    match = re.fullmatch(r'([0-9]{1,2}(?:\.[0-9]{1,2})?)' + unit, text)
++    if not match or not minimum <= float(match[1]) <= maximum:
++        raise ValueError(f'需要 {minimum:g}{unit} 至 {maximum:g}{unit}，最多两位小数')
++    return float(match[1])
++
++
++def takeoff(height):
++    return _quantity(height, 'm', .4, 1.5)
++
++
++def hold(duration):
++    return _quantity(duration, 's', 1, 60)
++
++
++def _signed(text, unit, limit):
++    sign = -1 if text.startswith('-') else 1
++    value = text[1:] if sign < 0 else text
++    if unit == 'deg':
++        if not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,2})?deg', value) or float(value[:-3]) > limit:
++            raise ValueError('航向范围 -180deg 至 180deg')
++        return sign * math.radians(float(value[:-3]))
++    return sign * _quantity(value, unit, 0, limit)
++
++
++def move_to(forward, right, stop_distance='0.8m'):
++    # The point filter excludes returns at or below 10 cm.
++    return (_signed(forward, 'm', 1), _signed(right, 'm', 1),
++            _quantity(stop_distance, 'm', .11, 99.99))
++
++
++def yaw_to(angle):
++    return _signed(angle, 'deg', 180)
++
++
++_COMMANDS = {'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
++             'move_to': move_to, 'yaw_to': yaw_to, 'land': _no_args, 'wait_for_lock': _no_args}
++_COMMENTS = re.compile(r'//[^\r\n]*|/\*.*?\*/', re.S)
++_CALL = re.compile(r'([a-z_][a-z_0-9]*)\s*\(([^();]*)\)\s*;')
++
++
++def read_mission(path):
++    if path.suffix != '.kmgr':
++        raise ValueError('需要 .kmgr 文件')
++    with path.open('rb') as stream:
++        raw = stream.read(4097)
++    return raw, parse(raw.decode())
+ 
+ 
+ def parse(source):
+     if not 0 < len(source.encode()) <= 4096 or '\0' in source:
+         raise ValueError('脚本为空、包含 NUL 或超过 4096 字节')
+-    steps = [(i, s.split('#', 1)[0].strip()) for i, s in enumerate(source.splitlines(), 1)]
+-    steps = [(i, s) for i, s in steps if s]
+-    patterns = ['lidar', r'takeoff[ \t]+([0-9]{1,2}(?:\.[0-9]{1,2})?)m',
+-                r'hold[ \t]+([0-9]{1,2}(?:\.[0-9]{1,2})?)s', 'land', 'lock']
+-    if len(steps) != len(patterns):
+-        raise ValueError('必须依次且仅执行 lidar / takeoff / hold / land / lock')
+-    args = []
+-    for (line, cmd), pattern in zip(steps, patterns):
+-        match = re.fullmatch(pattern, cmd)
+-        if not match:
+-            raise ValueError(f'第 {line} 行指令、顺序或单位不正确')
+-        if match.groups():
+-            args.append(float(match[1]))
+-    plan = Plan(*args)
+-    if not .4 <= plan.height <= 1.5 or not 1 <= plan.seconds <= 60:
+-        raise ValueError('首版范围为 0.4–1.5 m 和 1–60 s')
+-    return plan
++    source = _COMMENTS.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
++    pos = 0
++    calls = []
++    while source[pos:].strip():
++        pos = len(source) - len(source[pos:].lstrip())
++        line = source.count('\n', 0, pos) + 1
++        call = _CALL.match(source, pos)
++        if not call or call[1] not in _COMMANDS:
++            raise ValueError(f'第 {line} 行指令或分号错误')
++        name = call[1]
++        args = [a.strip() for a in call[2].split(',')]
++        if len(args) not in ((2, 3) if name == 'move_to' else (1,)):
++            raise ValueError(f'第 {line} 行参数数量错误')
++        try:
++            calls.append((name, _COMMANDS[name](*args)))
++        except ValueError as exc:
++            raise ValueError(f'第 {line} 行 {name} {exc}') from exc
++        pos = call.end()
++    names = [name for name, _ in calls]
++    if (names[:3] != ['lidar_init','takeoff','hold'] or names[-2:] != ['land','wait_for_lock']
++            or any(n not in ('move_to','yaw_to','hold') for n in names[3:-2])):
++        raise ValueError('需要初始化、起飞、保持、可选航段、降落和上锁确认')
++    route = tuple(calls[3:-2])
++    if len(route) > 24 or sum(v for n,v in route if n == 'hold') > 60:
++        raise ValueError('航段过多或累计停留超限')
++    return Plan(calls[1][1], calls[2][1], route)
+ 
+ 
+ def bench_check(plan):
+-    if plan.seconds + 6 * plan.height + 8 > 23:
++    if plan.route or plan.seconds + 6 * plan.height + 8 > 23:
+         raise ValueError('预计超过 EX2 台架时间预算，请缩短任务')
+ 
+ 
+@@ -100,20 +164,23 @@ class Vertical:
+             raise ValueError('测距不一致或超出垂直包线')
+         self.last = now
+         self.h, self.v = local_up, velocity_up
++        if self.phase == "route":
++            return self.plan.height
+         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:
+             raise ValueError('起飞或保持超时')
+-        if abs(self.h-self.plan.height) < .08 and abs(self.v) < .14:
++        feedback = tof if self.plan.route else self.h
++        if abs(feedback-self.plan.height) < .08 and abs(self.v) < .14:
+             if self.stable is None:
+                 self.stable = now
+             if self.hold is None and now-self.stable >= .5:
+                 self.phase, self.hold = 'hold', now
+             if self.hold is not None and now-self.hold >= self.plan.seconds:
+-                self.phase = 'land'
++                self.phase = 'route' if self.plan.route else 'land'
+         else:
+             self.stable = self.hold = None
+             self.phase = 'takeoff'
+         target = min(self.plan.height, (now-self.start)*.35)
+-        return target + max(-.12, min(.12, .35*(target-self.h)-.12*self.v))
++        return target + max(-.12, min(.12, .35*(target-feedback)-.12*self.v))
+ 
+ 
+ def position_valid(flags):
+diff --git a/taskmgr/sitl.py b/taskmgr/sitl.py
+index 43c1aff..9cbfb99 100644
+--- a/taskmgr/sitl.py
++++ b/taskmgr/sitl.py
+@@ -1,9 +1,13 @@
+ """Run only on the existing isolated Gazebo/PX4 instance 4 (loopback)."""
+ import os
++import math
++import cmath
++from route import Route, wrap
++from virtual import room_scan
+ import sys
+ import time
+ from pathlib import Path
+-from kmgr import Vertical,parse
++from kmgr import Vertical, read_mission
+ from virtual import sensors
+ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'config/rc-ground-interlock'))
+ import gazebo_check as g
+@@ -36,6 +40,11 @@ def receive_imu(x):
+ 
+ 
+ 
++def true_yaw():
++    w,x,y,z = orientation
++    return math.pi/2 - math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))
++
++
+ def run(plan):
+     g.node.subscribe(IMU,'/world/default/model/x500_4/link/base_link/sensor/imu_sensor/imu',receive_imu)
+     g.node.subscribe(g.Pose_V,'/world/default/dynamic_pose/info',pose_update)
+@@ -45,6 +54,8 @@ def run(plan):
+     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_SET_MESSAGE_INTERVAL,0,
+                                   g.m.MAVLINK_MSG_ID_LOCAL_POSITION_NED,50000,0,0,0,0,0)
+     assert g.wait(12,lambda:g.mode()==(False,2,0) and g.local is not None)
++    g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_SET_MESSAGE_INTERVAL,0,
++                                  g.m.MAVLINK_MSG_ID_ATTITUDE,50000,0,0,0,0,0)
+     g.wait(10)
+     if lio:
+         assert g.wait(15,lambda:lio.ev.accepted is not None), 'no valid FAST-LIO2 odometry'
+@@ -73,6 +84,11 @@ def run(plan):
+     peak=0.
+     max_xy=0.
+     start_xy=g.pose[:2]
++    route = Route(plan, origin[:2], g.yaw, c.start, g.log) if plan.route else None
++    heading0 = true_yaw()
++    blocked = os.getenv('EX5_POSTS') == '1'
++    if route:
++        g.log(f'heading PX4={g.yaw} truth={heading0}')
+     while c.phase!='land':
+         g.step()
+         now=time.monotonic()
+@@ -82,7 +98,7 @@ def run(plan):
+         h=g.height()
+         peak=max(peak,h)
+         max_xy=max(max_xy, __import__('math').dist(start_xy,g.pose[:2]))
+-        assert max_xy<.4, 'excessive horizontal drift'
++        assert max_xy < (1.8 if route else .4), 'excessive horizontal drift'
+         if lio and os.getenv('KAMOME_TEST_LOSS')=='1' and h>.55:
+             g.step=original_step
+             g.goal=None
+@@ -96,10 +112,19 @@ def run(plan):
+         if now-c.start>5 and c.h<.08 and c.phase=="takeoff":
+             raise RuntimeError("no liftoff within five seconds")
+         ref=c.step(now,origin[2]-g.local[2],tof-.16,az,velocity_up=-g.local_vz)
++        if route:
++            p = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
++            psi = wrap(true_yaw()-heading0)
++            points = room_scan(p, psi, blocked)
++            ref = route.update(now,c,g.local[:2],g.yaw,points,h,ref)
++            x,y,angle = route.target
++            g.goal=(x,y,origin[2]-ref,angle)
++            g.log(f'trace {route.index} {p.real:.4f} {p.imag:.4f} {h:.3f} {math.degrees(psi):.2f} {c.h:.3f}')
++        else:
++            g.goal=(*origin[:2],origin[2]-ref)
+         if now>next_log:
+             g.log(f"z={h:.2f} control={c.h:.2f} local={origin[2]-g.local[2]:.2f} v={c.v:.2f} az={az:.2f}")
+             next_log=now+.5
+-        g.goal=(*origin[:2],origin[2]-ref)
+         if phase!=c.phase:
+             phase=c.phase
+             g.log(f'{phase} height={h} peak={peak} points={len(cloud)} camera={len(image)}')
+@@ -107,6 +132,9 @@ def run(plan):
+     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
+     g.goal=None
+     assert g.wait(25,lambda:not g.mode()[0]) and abs(g.height())<.15
++    if route:
++        g.log(f'landed error={math.dist(start_xy,g.pose[:2]):.4f}')
++        assert math.dist(start_xy,g.pose[:2]) < .15
+     g.log(f'lock height={g.height()} peak={peak} max_xy={max_xy:.3f} points={len(cloud)} camera={len(image)}')
+ 
+ 
+@@ -118,7 +146,8 @@ if __name__=='__main__':
+         original_step=g.step
+         g.step=lio_step
+     try:
+-        run(parse(Path(sys.argv[1]).read_text()))
++        _, plan = read_mission(Path(sys.argv[1]))
++        run(plan)
+     finally:
+         g.node.unsubscribe('/world/default/dynamic_pose/info')
+         g.link.close()
+diff --git a/taskmgr/virtual.py b/taskmgr/virtual.py
+index 2ec2171..9d5447f 100644
+--- a/taskmgr/virtual.py
++++ b/taskmgr/virtual.py
+@@ -22,15 +22,28 @@ def sensors(z, az, x=0., y=0.):
+ def simulate(plan):
+     z = speed = az = 0.
+     controller = Vertical(plan, 0)
+-    trace = ['lidar', 'takeoff']
++    trace = ['lidar_init', 'takeoff']
+     peak = 0.
+-    for i in range(1, 2001):
++    route = None
++    if plan.route:
++        from route import Route, wrap
++        events = []
++        route = Route(plan, (0,0), 0, 0, events.append)
++        xy = velocity = 0j
++        yaw = 0.
++    for i in range(1, 12001):
+         t = i*.05
+         cloud, imu, tof, frame = sensors(z, az)
+         if controller.phase == 'land':
+             ref = max(0., z-.18)
+         else:
+             ref = controller.step(t, z, tof-.16, imu, velocity_up=speed)
++            if route:
++                ref = route.update(t, controller, (xy.real,xy.imag),yaw,room_scan(xy,yaw),z,ref)
++                x,y,angle = route.target
++                velocity += .05*(6*(complex(x,y)-xy)-4*velocity)
++                xy += .05*velocity
++                yaw = wrap(yaw + .25*wrap(angle-yaw))
+             if trace[-1] != controller.phase:
+                 trace.append(controller.phase)
+         az = max(-1., min(1., 6*(ref-z)-3.8*speed))
+@@ -38,8 +51,27 @@ def simulate(plan):
+         z = max(0., z+speed*.05)
+         peak = max(peak,z)
+         if controller.phase == 'land' and z < .01 and abs(speed)<.05:
+-            trace.append('lock')
+-            return dict(backend='model', stages=trace, peak_m=round(peak,3),
++            trace.append('wait_for_lock')
++            if route:
++                trace = trace[:3] + [name for name,_ in plan.route] + ['land','wait_for_lock']
++            return dict(backend='model', **(dict(events=events, final_xy=[xy.real,xy.imag]) if route else {}), stages=trace, peak_m=round(peak,3),
+                         duration_s=round(t+2,2), hold_s=plan.seconds,
+                         lidar_points=len(cloud),camera_bytes=len(frame), armed=False, physical_output=False)
+     raise RuntimeError('模拟任务未完成')
++
++
++def room_scan(position, heading, blocked=False):
++    """360 azimuth rays in the takeoff frame. Walls ±4m and optional test posts."""
++    import numpy as np
++    angles = np.arange(720)*math.pi/360
++    dx, dy = np.cos(angles+heading), np.sin(angles+heading)
++    x, y = position.real, position.imag
++    with np.errstate(divide='ignore'):
++        distance = np.minimum((np.copysign(4.,dx)-x)/dx, (np.copysign(4.,dy)-y)/dy)
++    if blocked:
++        for cx, cy in ((0.,-.78),(0.,1.45)):
++            proj = (cx-x)*dx + (cy-y)*dy
++            disc = proj**2 - (cx-x)**2 - (cy-y)**2 + .12**2
++            hit = (disc >= 0) & (proj > 0)
++            distance[hit] = np.minimum(distance[hit], proj[hit]-np.sqrt(disc[hit]))
++    return np.array([-distance*np.cos(angles), distance*np.sin(angles), np.zeros_like(angles)])
+diff --git a/taskmgr/route.py b/taskmgr/route.py
+new file mode 100644
+index 0000000..d68693b
+--- /dev/null
++++ b/taskmgr/route.py
+@@ -0,0 +1,92 @@
++"""Horizontal targets in the takeoff heading frame, independent of MAVLink."""
++import math
++import cmath
++
++
++def wrap(angle):
++    return math.atan2(math.sin(angle), math.cos(angle))
++
++
++def clearance(points, bearing):
++    # MID-360 axes to body FRD: forward = -X, right = Y.
++    import numpy as np
++    x, y, z = points
++    f = -x * math.cos(bearing) + y * math.sin(bearing)
++    side = x * math.sin(bearing) + y * math.cos(bearing)
++    r = np.hypot(x, y)
++    hits = r[(f > 0) & (abs(side) < .48) & (abs(z) < .45) & (r > .10) & np.isfinite(r)]
++    return float(np.partition(hits, 2)[2]) if len(hits) >= 3 else math.inf
++
++
++class Route:
++    def __init__(self, plan, origin, yaw, now, log):
++        self.plan, self.origin, self.initial = plan, complex(*origin), yaw
++        self.rotation = cmath.exp(1j*yaw)
++        self.xy, self.yaw = 0j, 0.
++        self.last = now
++        self.index = 0
++        self.start = self.stable = None
++        self.log = log
++        self.bias = 0.
++
++    @property
++    def target(self):
++        p = self.origin + self.xy * self.rotation
++        return p.real, p.imag, wrap(self.initial + self.yaw)
++
++    def update(self, now, controller, pos, yaw, points, tof, ref):
++        dt = now - self.last
++        self.last = now
++        p = (complex(*pos)-self.origin) / self.rotation
++        heading = wrap(yaw-self.initial)
++        if not all(map(math.isfinite, (*pos, yaw, tof))) or abs(p-self.xy) > .65 or abs(p) > 1.8:
++            raise ValueError('航迹偏离或定位无效')
++        # Compensate slow barometric drift on a flat floor. Vertical keeps checking both sensors.
++        self.bias += min(.08*dt, max(-.08*dt, .15*(controller.h-tof-self.bias)))
++        if controller.phase == 'route':
++            if abs(tof-self.plan.height) > .25:
++                raise ValueError('航段高度偏离')
++            self.advance(now, dt, p, heading, points, controller)
++        return ref + self.bias
++
++    def advance(self, now, dt, p, heading, points, controller):
++        name, value = self.plan.route[self.index]
++        if self.start is None:
++            self.start = now
++            self.log(f'begin {self.index} {name} {value} at={p.real:.3f},{p.imag:.3f}')
++        elapsed = now-self.start
++        if elapsed > (value + 6 if name == 'hold' else 22):
++            raise ValueError(f'{name} 超时')
++        done = False
++        reason = 'ok'
++        if name == 'move_to':
++            forward, right, stop_distance = value
++            dest = complex(forward, right)
++            delta = dest-p
++            gap = clearance(points, cmath.phase(delta)-heading) if abs(delta) > .06 else math.inf
++            if gap < stop_distance:
++                reason = f'blocked={gap:.3f} threshold={stop_distance:.2f}'
++                self.xy = p
++                done = True
++            else:
++                step = dest-self.xy
++                if abs(step):
++                    self.xy += step * min(1., .25*dt/abs(step))
++                done = abs(delta) < .06 and abs(self.xy-dest) < .001
++        elif name == 'yaw_to':
++            self.yaw = wrap(self.yaw + max(-.7*dt, min(.7*dt, wrap(value-self.yaw))))
++            done = abs(wrap(value-heading)) < .055 and abs(wrap(value-self.yaw)) < .001
++        elif name == 'hold':
++            done = abs(p-self.xy) < .09
++        if not done:
++            self.stable = None
++            return
++        if self.stable is None:
++            self.stable = now
++        if reason == 'ok' and now-self.stable < (value if name == 'hold' else .35):
++            return
++        self.log(f'end {self.index} {name} {reason} at={p.real:.3f},{p.imag:.3f} yaw={math.degrees(heading):.1f}')
++        self.index += 1
++        self.start = self.stable = None
++        if self.index == len(self.plan.route):
++            controller.phase = 'land'

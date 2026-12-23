@@ -1,0 +1,1287 @@
+diff --git a/config/rc-ground-interlock/gazebo_check.py b/config/rc-ground-interlock/gazebo_check.py
+index 2204296..fe5ac4e 100644
+--- a/config/rc-ground-interlock/gazebo_check.py
++++ b/config/rc-ground-interlock/gazebo_check.py
+@@ -16,7 +16,7 @@ node = Node()
+ pose = None
+ base_z = None
+ heartbeat = None
+-local = local_vz = None
++local = local_vz = yaw = None
+ ack = None
+ last_mode = None
+ last_gcs = 0.0
+@@ -65,6 +65,9 @@ def step():
+     if goal == "ground":
+         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                     0xDC7, *([0.0] * 11))
++    elif goal is not None and len(goal) == 4:
++        link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
++                                                    0x9F8, *goal[:3], *([0.0]*6), goal[3], 0.)
+     elif goal is not None:
+         link.mav.set_position_target_local_ned_send(0, *target, m.MAV_FRAME_LOCAL_NED,
+                                                     0xDF8, *goal, *([0.0] * 8))
+@@ -81,6 +84,9 @@ def step():
+         elif kind == "EXTENDED_SYS_STATE":
+             global landed_state
+             landed_state = msg.landed_state
++        elif kind == "ATTITUDE":
++            global yaw
++            yaw = msg.yaw
+         elif kind == "LOCAL_POSITION_NED":
+             local = (msg.x, msg.y, msg.z)
+             local_vz = msg.vz
+diff --git a/kamome b/kamome
+index e71ba8e..39b3f66 100755
+--- a/kamome
++++ b/kamome
+@@ -9,7 +9,7 @@ import sys
+ 
+ root = Path(__file__).resolve().parent
+ sys.path.insert(0, str(root/'taskmgr'))
+-from kmgr import parse
++from kmgr import read_mission
+ 
+ def flight_timeline(events):
+     labels = {
+@@ -37,9 +37,19 @@ def flight_timeline(events):
+ 
+ 
+ p = argparse.ArgumentParser()
+-p.add_argument('action', choices=['watch','check','taskmgr','status','health','clear','prepare'])
++p.add_argument('action', choices=['watch','replay','check','taskmgr','status','health','clear','prepare'])
+ p.add_argument('file', nargs='?', type=Path)
+-args = p.parse_args()
++p.add_argument('-lidar','--lidar',action='store_true',help='浏览器实时点云，仅用于 watch')
++args = p.parse_intermixed_args()
++if args.lidar or args.action=='replay':
++    if args.lidar and args.action!='watch':
++        p.error('-lidar 仅用于 watch')
++    from map_view import serve
++    try:
++        serve(args.file,live=args.lidar)
++    except (ValueError,OSError,TypeError) as exc:
++        p.error(str(exc))
++    sys.exit()
+ if args.action == 'watch':
+     import time
+     if args.file:
+@@ -76,12 +86,10 @@ if args.action in ('status','health','clear','prepare'):
+     if args.file:
+         p.error('此操作不需要文件')
+     sys.exit(subprocess.call([root/'taskmgr/ctl',args.action]))
+-if not args.file or args.file.suffix != '.kmgr':
++if not args.file:
+     p.error('需要 .kmgr 文件')
+ try:
+-    with args.file.open('rb') as f:
+-        raw = f.read(4097)
+-    plan = parse(raw.decode())
++    raw, plan = read_mission(args.file)
+ except (ValueError,OSError) as exc:
+     p.error(str(exc))
+ print(f'校验通过 · 高度 {plan.height:g} m · 稳定保持 {plan.seconds:g} s',flush=True)
+diff --git a/missions/hover.kmgr b/missions/hover.kmgr
+index c7e4190..d267184 100644
+--- a/missions/hover.kmgr
++++ b/missions/hover.kmgr
+@@ -1,6 +1,6 @@
+-# 相对起飞点 0.8 米，稳定后保持 3 秒
+-lidar
+-takeoff 0.8m
+-hold 3s
+-land
+-lock
++// 相对起飞点 0.8 米，稳定后保持 3 秒
++lidar_init();
++takeoff(0.8m);
++hold(3s);
++land();
++wait_for_lock();
+diff --git a/ptaskmgr b/ptaskmgr
+index e43773d..9bc1f16 100755
+--- a/ptaskmgr
++++ b/ptaskmgr
+@@ -6,7 +6,7 @@ import sys
+ 
+ root = Path(__file__).resolve().parent
+ sys.path.insert(0, str(root/'taskmgr'))
+-from kmgr import parse,bench_check
++from kmgr import read_mission,bench_check
+ from virtual import simulate
+ 
+ p = argparse.ArgumentParser()
+@@ -18,11 +18,8 @@ backend.add_argument('--sitl',action='store_true',help='本机 PX4 + Gazebo，
+ backend.add_argument('--model',action='store_true',help='纯软件，无设备访问')
+ backend.add_argument('--unpowered',action='store_true',help='EX2 电调断电预演')
+ args = p.parse_args()
+-if args.file.suffix != '.kmgr':
+-    p.error('需要 .kmgr 文件')
+ try:
+-    with args.file.open('rb') as f:
+-        plan = parse(f.read(4097).decode())
++    _, plan = read_mission(args.file)
+     if not args.model and not args.sitl and not args.lio_sitl:
+         bench_check(plan)
+ except (ValueError,OSError) as exc:
+@@ -32,6 +29,14 @@ if args.sitl or args.lio_sitl:
+     os.environ['LINK_CASE']='kmgr'
+     os.execvp('bash',['bash',str(root/'config/rc-ground-interlock/run-gazebo.sh'),str(args.file.resolve())])
+ if args.model:
++    if plan.route:
++        try:
++            import numpy
++        except ImportError:
++            runtime = root/'.venv-px4/bin/python'
++            if not runtime.is_file() or Path(sys.executable) == runtime:
++                p.error('航线模型需要 NumPy，请准备 .venv-px4')
++            os.execv(runtime, [str(runtime), *sys.argv])
+     import json
+     print(json.dumps(simulate(plan)))
+     sys.exit()
+diff --git a/taskmgr/flight.py b/taskmgr/flight.py
+index 5071b22..6942f05 100644
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -8,11 +8,13 @@ import sys
+ import time
+ from ev import ExternalVision
+ from nav_msgs.msg import Odometry
+-from kmgr import parse, Trigger, Vertical, position_valid
++from kmgr import read_mission, Trigger, Vertical, position_valid
+ 
+ os.environ['MAVLINK20']='1'
+ from pymavlink import mavutil
+ from cloud import scan, unpack
++from route import Route
++from klog import Recorder, lio_pose
+ import rclpy
+ from rclpy.qos import qos_profile_sensor_data
+ from livox_ros_driver2.msg import CustomMsg
+@@ -36,7 +38,9 @@ def run(plan, inspect=False, observe=False, dry=False):
+         stamp = struct.unpack_from('<iI',raw,4)
+         if stamp > stamps.get('cloud',(0,0)):
+             stamps['cloud'] = stamp
+-            record('cloud',scan(unpack(raw)))
++            points = unpack(raw)
++            record('cloud',scan(points))
++            data['points'] = points
+     def imu(msg):
+         stamp = (msg.header.stamp.sec,msg.header.stamp.nanosec)
+         if stamp > stamps.get('imu',(0,0)):
+@@ -56,6 +60,7 @@ def run(plan, inspect=False, observe=False, dry=False):
+     c = mavutil.mavlink_connection(ports[0],baud=115200,source_system=252,source_component=191)
+     c.port.exclusive=True
+     ev = ExternalVision()
++    recorder = None
+     def odom(msg):
+         if inspect or not fresh('HEARTBEAT',1.6) or not fresh('cloud',.35) or not fresh('imu',.15):
+             return
+@@ -73,6 +78,12 @@ def run(plan, inspect=False, observe=False, dry=False):
+         try:
+             if ev.forward(c.mav,stamp,(p.x,p.y,p.z),(q.w,q.x,q.y,q.z)):
+                 record('lio',(p.x,p.y,p.z))
++                if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
++                    position,yaw,roll,pitch = lio_pose(p,q)
++                    phase = 'land' if landing else controller.phase
++                    if phase == 'route':
++                        phase = 'return' if route.orbit and route.orbit.returning else plan.route[route.index][0]
++                    recorder.push(clock(),position,yaw,data['points'],phase,roll,pitch)
+         except ValueError as exc:
+             seen.pop('lio',None)
+             if controller or edge:
+@@ -82,7 +93,7 @@ def run(plan, inspect=False, observe=False, dry=False):
+     gate = Trigger()
+     start = clock()
+     tick = status = 0.
+-    origin = controller = landing = edge = None
++    route = origin = controller = landing = edge = None
+     reason = '等待数据'
+     bench_done = False
+     if dry:
+@@ -103,6 +114,11 @@ def run(plan, inspect=False, observe=False, dry=False):
+     def send(ref):
+         if inspect or observe or dry:
+             raise RuntimeError('禁止运动目标')
++        if route:
++            x,y,yaw = route.target
++            c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
++                1,1,m.MAV_FRAME_LOCAL_NED,0x9F8,x,y,origin[2]-ref,*([0.]*6),yaw,0.)
++            return
+         c.mav.set_position_target_local_ned_send(int((clock()-start)*1000)&0xffffffff,
+             1,1,m.MAV_FRAME_LOCAL_NED,0xDF8,origin[0],origin[1],origin[2]-ref,*([0.]*8))
+     def land():
+@@ -265,7 +281,7 @@ def run(plan, inspect=False, observe=False, dry=False):
+             az=(im.x*normal[0]+im.y*normal[1]+im.z*normal[2]-1.)*9.80665
+             count,front=data['cloud']
+             errors=[]
+-            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz))):
++            if not good_pos or not all(map(math.isfinite,(pos.x,pos.y,pos.z,pos.vz,att.yaw))):
+                 errors.append('定位无效')
+             # Keep the ground threshold until PX4 confirms airborne Offboard.
+             airborne_mission = (not dry and controller is not None and armed and mode == 6
+@@ -345,6 +361,10 @@ def run(plan, inspect=False, observe=False, dry=False):
+                     continue
+                 origin=(pos.x,pos.y,pos.z)
+                 controller=Vertical(plan,now)
++                if not dry:
++                    recorder = Recorder(Path.home()/'.local/state/kamome/maps'/f'{time.time_ns()}.klog')
++                if plan.route:
++                    route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
+                 t0=sum(baseline)/len(baseline)
+                 ground()
+                 continue
+@@ -359,12 +379,14 @@ def run(plan, inspect=False, observe=False, dry=False):
+                 continue
+             if now-controller.start > 5 and controller.h < .08 and controller.phase=='takeoff':
+                 raise RuntimeError('未观察到离地，结束目标流')
+-            if math.hypot(pos.x-origin[0],pos.y-origin[1])>.65 or abs(origin[2]-pos.z-(tof-t0))>.35:
++            if (not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65) or abs(origin[2]-pos.z-(tof-t0))>.35:
+                 raise RuntimeError('位置偏离')
+             ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
++            if route:
++                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref)
+             if height_log is not None:
+                 try:
+-                    height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
++                    height_log.write(f'{now:.6f},{controller.phase},{route.height if route else plan.height},'
+                                      f'{origin[2]-pos.z:.9f},{data["DISTANCE_SENSOR"].current_distance},'
+                                      f'{tof-t0:.9f},{controller.h:.9f},{controller.v:.9f},{pos.vz:.9f},'
+                                      f'{now-seen["DISTANCE_SENSOR"]:.6f},'
+@@ -373,13 +395,22 @@ def run(plan, inspect=False, observe=False, dry=False):
+                     print(f'定高记录写入失败：{exc}', flush=True)
+                     height_log.close()
+                     height_log = None
+-            reason=f'{controller.phase} · {controller.h:.2f} m · {count} 点'
++            phase = controller.phase
++            if route and phase == 'route':
++                phase = plan.route[route.index][0]
++                if route.wait_clear is not None:
++                    phase = '下方受阻，等待净空或人工接管'
++                elif route.orbit and route.orbit.returning:
++                    phase = '返航受阻，等待净空或人工接管' if route.orbit.paused else '沿弧返航'
++            reason=f'{phase} · {controller.h:.2f} m · {count} 点'
+             if controller.phase=='land':
+                 land()
+                 landing=now
+             else:
+                 send(ref)
+     finally:
++        if recorder:
++            recorder.close()
+         if height_log is not None:
+             height_log.close()
+         if voltage_log is not None:
+@@ -400,7 +431,10 @@ if __name__=='__main__':
+     args=parser.parse_args()
+     if args.survey and not args.observe:
+         parser.error("survey requires observe")
+-    plan=parse(args.plan.read_text())
++    try:
++        _, plan = read_mission(args.plan)
++    except (OSError, ValueError) as exc:
++        parser.error(str(exc))
+     driver=subprocess.Popen(['python3','-u','worker.py','lio'],stdout=subprocess.DEVNULL)
+     try:
+         run(plan,args.inspect,args.observe,args.dry)
+diff --git a/taskmgr/kmgr.py b/taskmgr/kmgr.py
+index c65514d..7f35fec 100644
+--- a/taskmgr/kmgr.py
++++ b/taskmgr/kmgr.py
+@@ -1,4 +1,4 @@
+-"""KAMOME v1. This module has no device access or dynamic code execution."""
++"""KAMOME mission compiler and flight controllers. This module has no device access or dynamic code execution."""
+ from dataclasses import dataclass
+ import math
+ import re
+@@ -8,32 +8,110 @@ import re
+ class Plan:
+     height: float
+     seconds: float
++    route: tuple = ()
++
++
++def _no_args(text):
++    if text:
++        raise ValueError('不接受参数')
++
++
++def _quantity(text, unit, minimum, maximum):
++    match = re.fullmatch(r'([0-9]{1,2}(?:\.[0-9]{1,2})?)' + unit, text)
++    if not match or not minimum <= float(match[1]) <= maximum:
++        raise ValueError(f'需要 {minimum:g}{unit} 至 {maximum:g}{unit}，最多两位小数')
++    return float(match[1])
++
++
++def takeoff(height):
++    return _quantity(height, 'm', .4, 1.5)
++
++
++def hold(duration):
++    return _quantity(duration, 's', 1, 60)
++
++
++def _signed(text, unit, limit):
++    sign = -1 if text.startswith('-') else 1
++    value = text[1:] if sign < 0 else text
++    if unit == 'deg':
++        if not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,2})?deg', value) or float(value[:-3]) > limit:
++            raise ValueError('航向范围 -180deg 至 180deg')
++        return sign * math.radians(float(value[:-3]))
++    return sign * _quantity(value, unit, 0, limit)
++
++
++def move_to(forward, right, stop_distance='0.8m'):
++    # The point filter excludes returns at or below 10 cm.
++    return (_signed(forward, 'm', 1), _signed(right, 'm', 1),
++            _quantity(stop_distance, 'm', .11, 99.99))
++
++
++def altitude_to(height, stop_distance='0.8m'):
++    return _quantity(height, 'm', .4, 1.6), _quantity(stop_distance, 'm', .11, 99.99)
++
++
++def orbit_front(turns, stop_distance='0.8m'):
++    if turns not in ('1', '2'):
++        raise ValueError('绕行圈数应为 1 或 2')
++    return int(turns), _quantity(stop_distance, 'm', .11, 99.99)
++
++
++def yaw_to(angle):
++    return _signed(angle, 'deg', 180)
++
++
++_COMMANDS = {'altitude_to': altitude_to, 'orbit_front': orbit_front, 'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
++             'move_to': move_to, 'yaw_to': yaw_to, 'land': _no_args, 'wait_for_lock': _no_args}
++_ARITY = {'move_to': (2,3), 'altitude_to': (1,2), 'orbit_front': (1,2)}
++_COMMENTS = re.compile(r'//[^\r\n]*|/\*.*?\*/', re.S)
++_CALL = re.compile(r'([a-z_][a-z_0-9]*)\s*\(([^();]*)\)\s*;')
++
++
++def read_mission(path):
++    if path.suffix != '.kmgr':
++        raise ValueError('需要 .kmgr 文件')
++    with path.open('rb') as stream:
++        raw = stream.read(4097)
++    return raw, parse(raw.decode())
+ 
+ 
+ def parse(source):
+     if not 0 < len(source.encode()) <= 4096 or '\0' in source:
+         raise ValueError('脚本为空、包含 NUL 或超过 4096 字节')
+-    steps = [(i, s.split('#', 1)[0].strip()) for i, s in enumerate(source.splitlines(), 1)]
+-    steps = [(i, s) for i, s in steps if s]
+-    patterns = ['lidar', r'takeoff[ \t]+([0-9]{1,2}(?:\.[0-9]{1,2})?)m',
+-                r'hold[ \t]+([0-9]{1,2}(?:\.[0-9]{1,2})?)s', 'land', 'lock']
+-    if len(steps) != len(patterns):
+-        raise ValueError('必须依次且仅执行 lidar / takeoff / hold / land / lock')
+-    args = []
+-    for (line, cmd), pattern in zip(steps, patterns):
+-        match = re.fullmatch(pattern, cmd)
+-        if not match:
+-            raise ValueError(f'第 {line} 行指令、顺序或单位不正确')
+-        if match.groups():
+-            args.append(float(match[1]))
+-    plan = Plan(*args)
+-    if not .4 <= plan.height <= 1.5 or not 1 <= plan.seconds <= 60:
+-        raise ValueError('首版范围为 0.4–1.5 m 和 1–60 s')
+-    return plan
++    source = _COMMENTS.sub(lambda m: ' ' + '\n' * m[0].count('\n'), source)
++    pos = 0
++    calls = []
++    while source[pos:].strip():
++        pos = len(source) - len(source[pos:].lstrip())
++        line = source.count('\n', 0, pos) + 1
++        call = _CALL.match(source, pos)
++        if not call or call[1] not in _COMMANDS:
++            raise ValueError(f'第 {line} 行指令或分号错误')
++        name = call[1]
++        args = [a.strip() for a in call[2].split(',')]
++        if len(args) not in _ARITY.get(name, (1,)):
++            raise ValueError(f'第 {line} 行参数数量错误')
++        try:
++            calls.append((name, _COMMANDS[name](*args)))
++        except ValueError as exc:
++            raise ValueError(f'第 {line} 行 {name} {exc}') from exc
++        pos = call.end()
++    names = [name for name, _ in calls]
++    if (names[:3] != ['lidar_init','takeoff','hold'] or names[-2:] != ['land','wait_for_lock']
++            or any(n not in ('move_to','yaw_to','hold','altitude_to','orbit_front') for n in names[3:-2])):
++        raise ValueError('需要初始化、起飞、保持、可选航段、降落和上锁确认')
++    route = tuple(calls[3:-2])
++    if len(route) > 24 or sum(v for n,v in route if n == 'hold') > 60:
++        raise ValueError('航段过多或累计停留超限')
++    if 'orbit_front' in names:
++        if names.count('orbit_front') != 1 or names[-3] != 'orbit_front' or 'move_to' in names:
++            raise ValueError('绕行必须从起点开始，完成后直接降落')
++    return Plan(calls[1][1], calls[2][1], route)
+ 
+ 
+ def bench_check(plan):
+-    if plan.seconds + 6 * plan.height + 8 > 23:
++    if plan.route or plan.seconds + 6 * plan.height + 8 > 23:
+         raise ValueError('预计超过 EX2 台架时间预算，请缩短任务')
+ 
+ 
+@@ -100,20 +178,23 @@ class Vertical:
+             raise ValueError('测距不一致或超出垂直包线')
+         self.last = now
+         self.h, self.v = local_up, velocity_up
++        if self.phase == "route":
++            return self.plan.height
+         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:
+             raise ValueError('起飞或保持超时')
+-        if abs(self.h-self.plan.height) < .08 and abs(self.v) < .14:
++        feedback = tof if self.plan.route else self.h
++        if abs(feedback-self.plan.height) < .08 and abs(self.v) < .14:
+             if self.stable is None:
+                 self.stable = now
+             if self.hold is None and now-self.stable >= .5:
+                 self.phase, self.hold = 'hold', now
+             if self.hold is not None and now-self.hold >= self.plan.seconds:
+-                self.phase = 'land'
++                self.phase = 'route' if self.plan.route else 'land'
+         else:
+             self.stable = self.hold = None
+             self.phase = 'takeoff'
+         target = min(self.plan.height, (now-self.start)*.35)
+-        return target + max(-.12, min(.12, .35*(target-self.h)-.12*self.v))
++        return target + max(-.12, min(.12, .35*(target-feedback)-.12*self.v))
+ 
+ 
+ def position_valid(flags):
+diff --git a/taskmgr/sitl.py b/taskmgr/sitl.py
+index 43c1aff..dc7450b 100644
+--- a/taskmgr/sitl.py
++++ b/taskmgr/sitl.py
+@@ -1,9 +1,14 @@
+ """Run only on the existing isolated Gazebo/PX4 instance 4 (loopback)."""
+ import os
++import math
++import cmath
++from route import Route, wrap
++from virtual import room_scan, chair_scan
++from klog import Recorder
+ import sys
+ import time
+ from pathlib import Path
+-from kmgr import Vertical,parse
++from kmgr import Vertical, read_mission
+ from virtual import sensors
+ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'config/rc-ground-interlock'))
+ import gazebo_check as g
+@@ -36,6 +41,11 @@ def receive_imu(x):
+ 
+ 
+ 
++def true_yaw():
++    w,x,y,z = orientation
++    return math.pi/2 - math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))
++
++
+ def run(plan):
+     g.node.subscribe(IMU,'/world/default/model/x500_4/link/base_link/sensor/imu_sensor/imu',receive_imu)
+     g.node.subscribe(g.Pose_V,'/world/default/dynamic_pose/info',pose_update)
+@@ -45,11 +55,14 @@ def run(plan):
+     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_SET_MESSAGE_INTERVAL,0,
+                                   g.m.MAVLINK_MSG_ID_LOCAL_POSITION_NED,50000,0,0,0,0,0)
+     assert g.wait(12,lambda:g.mode()==(False,2,0) and g.local is not None)
++    g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_SET_MESSAGE_INTERVAL,0,
++                                  g.m.MAVLINK_MSG_ID_ATTITUDE,50000,0,0,0,0,0)
+     g.wait(10)
+     if lio:
+         assert g.wait(15,lambda:lio.ev.accepted is not None), 'no valid FAST-LIO2 odometry'
+         g.log(f'FAST-LIO2 samples={lio.ev.samples}, no ground-truth injection')
+         g.wait(4)
++    assert g.wait(10,lambda:g.mode()==(False,2,0)), 'manual altitude mode unavailable'
+     g.set_switch(0,True)
+     assert g.wait(6,lambda:g.mode()==(True,2,0))
+     origin=g.local
+@@ -73,6 +86,13 @@ def run(plan):
+     peak=0.
+     max_xy=0.
+     start_xy=g.pose[:2]
++    route = Route(plan, origin[:2], g.yaw, c.start, g.log) if plan.route else None
++    chair = any(n=='orbit_front' for n,_ in plan.route)
++    heading0 = true_yaw()
++    blocked = os.getenv('EX5_POSTS') == '1'
++    if route:
++        g.log(f'heading PX4={g.yaw} truth={heading0}')
++    lower_since = None
+     while c.phase!='land':
+         g.step()
+         now=time.monotonic()
+@@ -82,7 +102,7 @@ def run(plan):
+         h=g.height()
+         peak=max(peak,h)
+         max_xy=max(max_xy, __import__('math').dist(start_xy,g.pose[:2]))
+-        assert max_xy<.4, 'excessive horizontal drift'
++        assert max_xy < (route.radius_limit if route else .4), 'excessive horizontal drift'
+         if lio and os.getenv('KAMOME_TEST_LOSS')=='1' and h>.55:
+             g.step=original_step
+             g.goal=None
+@@ -96,21 +116,55 @@ def run(plan):
+         if now-c.start>5 and c.h<.08 and c.phase=="takeoff":
+             raise RuntimeError("no liftoff within five seconds")
+         ref=c.step(now,origin[2]-g.local[2],tof-.16,az,velocity_up=-g.local_vz)
++        if route:
++            p = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
++            psi = wrap(true_yaw()-heading0)
++            points = (chair_scan(p,psi,h,os.getenv('EX6_SCENE','normal')) if chair
++                      else room_scan(p, psi, blocked))
++            if os.getenv('EX6_SCENE')=='below' and route.index==2:
++                if lower_since is None:
++                    lower_since = now
++                if now-lower_since < 3:
++                    import numpy as np
++                    patch = np.array([[.16,.18,.20,.22],[0.]*4,[.55-h]*4])
++                    points = np.concatenate((points,patch),axis=1)
++            if recorder:
++                name = plan.route[route.index][0] if c.phase=='route' else c.phase
++                if route.orbit and route.orbit.returning:
++                    name = 'return'
++                recorder.push(now,(p.real,p.imag,h),psi,points,name)
++            ref = route.update(now,c,g.local[:2],g.yaw,points,h,ref)
++            x,y,angle = route.target
++            g.goal=(x,y,origin[2]-ref,angle)
++            g.log(f'trace {route.index} {p.real:.4f} {p.imag:.4f} {h:.3f} {math.degrees(psi):.2f} {c.h:.3f}')
++        else:
++            g.goal=(*origin[:2],origin[2]-ref)
+         if now>next_log:
+             g.log(f"z={h:.2f} control={c.h:.2f} local={origin[2]-g.local[2]:.2f} v={c.v:.2f} az={az:.2f}")
+             next_log=now+.5
+-        g.goal=(*origin[:2],origin[2]-ref)
+         if phase!=c.phase:
+             phase=c.phase
+             g.log(f'{phase} height={h} peak={peak} points={len(cloud)} camera={len(image)}')
+     nan=float('nan')
+     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
+     g.goal=None
+-    assert g.wait(25,lambda:not g.mode()[0]) and abs(g.height())<.15
++    def disarmed():
++        if recorder and route:
++            pos = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
++            yaw = wrap(true_yaw()-heading0)
++            z = g.height()
++            scan = chair_scan(pos,yaw,z,os.getenv('EX6_SCENE','normal')) if chair else room_scan(pos,yaw,blocked)
++            recorder.push(time.monotonic(),(pos.real,pos.imag,z),yaw,scan,'land')
++        return not g.mode()[0]
++    assert g.wait(25,disarmed) and abs(g.height())<.15
++    if route:
++        g.log(f'landed error={math.dist(start_xy,g.pose[:2]):.4f}')
++        assert math.dist(start_xy,g.pose[:2]) < .15
+     g.log(f'lock height={g.height()} peak={peak} max_xy={max_xy:.3f} points={len(cloud)} camera={len(image)}')
+ 
+ 
+ if __name__=='__main__':
++    recorder = Recorder(os.environ['KAMOME_KLOG']) if os.getenv('KAMOME_KLOG') else None
+     if os.getenv('KAMOME_LIO_SIM')=='1':
+         from sim_link import Link
+         lio=Link()
+@@ -118,9 +172,12 @@ if __name__=='__main__':
+         original_step=g.step
+         g.step=lio_step
+     try:
+-        run(parse(Path(sys.argv[1]).read_text()))
++        _, plan = read_mission(Path(sys.argv[1]))
++        run(plan)
+     finally:
+         g.node.unsubscribe('/world/default/dynamic_pose/info')
+         g.link.close()
++        if recorder:
++            recorder.close()
+         if lio:
+             lio.close()
+diff --git a/taskmgr/virtual.py b/taskmgr/virtual.py
+index 2ec2171..1aea6fd 100644
+--- a/taskmgr/virtual.py
++++ b/taskmgr/virtual.py
+@@ -22,15 +22,30 @@ def sensors(z, az, x=0., y=0.):
+ def simulate(plan):
+     z = speed = az = 0.
+     controller = Vertical(plan, 0)
+-    trace = ['lidar', 'takeoff']
++    trace = ['lidar_init', 'takeoff']
+     peak = 0.
+-    for i in range(1, 2001):
++    route = None
++    if plan.route:
++        from route import Route, wrap
++        events = []
++        chair = any(n=='orbit_front' for n,_ in plan.route)
++        route = Route(plan, (0,0), 0, 0, events.append)
++        xy = velocity = 0j
++        yaw = 0.
++    for i in range(1, 12001):
+         t = i*.05
+         cloud, imu, tof, frame = sensors(z, az)
+         if controller.phase == 'land':
+             ref = max(0., z-.18)
+         else:
+             ref = controller.step(t, z, tof-.16, imu, velocity_up=speed)
++            if route:
++                points = chair_scan(xy,yaw,z) if chair else room_scan(xy,yaw)
++                ref = route.update(t, controller, (xy.real,xy.imag),yaw,points,z,ref)
++                x,y,angle = route.target
++                velocity += .05*(6*(complex(x,y)-xy)-4*velocity)
++                xy += .05*velocity
++                yaw = wrap(yaw + .25*wrap(angle-yaw))
+             if trace[-1] != controller.phase:
+                 trace.append(controller.phase)
+         az = max(-1., min(1., 6*(ref-z)-3.8*speed))
+@@ -38,8 +53,56 @@ def simulate(plan):
+         z = max(0., z+speed*.05)
+         peak = max(peak,z)
+         if controller.phase == 'land' and z < .01 and abs(speed)<.05:
+-            trace.append('lock')
+-            return dict(backend='model', stages=trace, peak_m=round(peak,3),
++            trace.append('wait_for_lock')
++            if route:
++                trace = trace[:3] + [e.split()[2] for e in events if e.startswith('begin ')] + ['land','wait_for_lock']
++            return dict(backend='model', **(dict(events=events, final_xy=[xy.real,xy.imag]) if route else {}), stages=trace, peak_m=round(peak,3),
+                         duration_s=round(t+2,2), hold_s=plan.seconds,
+                         lidar_points=len(cloud),camera_bytes=len(frame), armed=False, physical_output=False)
+     raise RuntimeError('模拟任务未完成')
++
++
++def room_scan(position, heading, blocked=False):
++    """360 azimuth rays in the takeoff frame. Walls ±4m and optional test posts."""
++    import numpy as np
++    angles = np.arange(720)*math.pi/360
++    dx, dy = np.cos(angles+heading), np.sin(angles+heading)
++    x, y = position.real, position.imag
++    with np.errstate(divide='ignore'):
++        distance = np.minimum((np.copysign(4.,dx)-x)/dx, (np.copysign(4.,dy)-y)/dy)
++    if blocked:
++        for cx, cy in ((0.,-.78),(0.,1.45)):
++            proj = (cx-x)*dx + (cy-y)*dy
++            disc = proj**2 - (cx-x)**2 - (cy-y)**2 + .12**2
++            hit = (disc >= 0) & (proj > 0)
++            distance[hit] = np.minimum(distance[hit], proj[hit]-np.sqrt(disc[hit]))
++    return np.array([-distance*np.cos(angles), distance*np.sin(angles), np.zeros_like(angles)])
++
++
++def chair_scan(position, heading, height, scenario='normal'):
++    """Ray intersections with room walls, chair back and optional obstructions."""
++    import numpy as np
++    scan = room_scan(position,heading)
++    angle = np.arange(720)*math.pi/360
++    dx,dy = np.cos(angle+heading),np.sin(angle+heading)
++    x,y = position.real,position.imag
++    depth = np.hypot(*scan[:2])
++    levels = []
++    for dz in (-.3,0.,.22,.55):
++        distance = depth.copy()
++        if .42 <= height+dz <= 1.04 and scenario!='missing':
++            with np.errstate(divide='ignore',invalid='ignore'):
++                chair = (1.-x)/dx
++                hit = (chair > 0) & (abs(y+chair*dy)<.21)
++            distance[hit] = np.minimum(distance[hit],chair[hit])
++        if scenario == 'blocked':
++            # Vertical post near the far side of the first quarter arc.
++            rx,ry = 1.35-x, .94-y
++            proj = rx*dx+ry*dy
++            disc = proj**2-rx**2-ry**2+.12**2
++            hit = (proj>0)&(disc>=0)
++            distance[hit] = np.minimum(distance[hit],proj[hit]-np.sqrt(disc[hit]))
++        levels.append(np.array([-distance*np.cos(angle),distance*np.sin(angle),np.full(720,dz)]))
++    if scenario == 'ceiling':
++        levels.append(np.array([[.16,.18,.20,.22],[0.]*4,[1.92-height]*4]))
++    return np.concatenate(levels,axis=1)
+diff --git a/taskmgr/worker.py b/taskmgr/worker.py
+index 88dc9e3..0f90bc3 100644
+--- a/taskmgr/worker.py
++++ b/taskmgr/worker.py
+@@ -21,6 +21,7 @@ node = rclpy.create_node("taskmgr_monitor")
+ seen = {}
+ stamps = {}
+ counts = {"lidar": 0, "imu": 0}
++latest = None
+ 
+ 
+ def sample_stamp(key, payload):
+@@ -55,6 +56,9 @@ def receive(key, payload):
+     stamps[key] = ns
+     seen[key] = time.monotonic()
+     counts[key] += 1
++    if key == 'lidar' and sys.argv[1]=='lio':
++        global latest
++        latest = payload
+ 
+ 
+ for key, cls in (("lidar", CustomMsg), ("imu", Imu)):
+@@ -73,6 +77,10 @@ driver = subprocess.Popen([
+ mapper = None
+ if sys.argv[1] == "lio":
+     from nav_msgs.msg import Odometry
++    from klog import Recorder, lio_pose
++    from cloud import unpack
++    runtime = Path(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'))
++    live = Recorder(runtime/'uav-taskmgr/lidar.frame',live=True)
+     def odometry(msg):
+         stamp = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
+         pos = msg.pose.pose.position
+@@ -82,6 +90,12 @@ if sys.argv[1] == "lio":
+             stamps['lio'] = stamp
+             seen['lio'] = time.monotonic()
+             counts['lio'] += 1
++            if latest is not None and abs(stamp-stamps['lidar']) < 200_000_000:
++                position,yaw,roll,pitch = lio_pose(pos,q)
++                try:
++                    live.push(time.monotonic(),position,yaw,unpack(latest),'lio',roll,pitch)
++                except ValueError as exc:
++                    print(f'无效预览帧 {exc}',flush=True)
+     counts['lio'] = 0
+     node.create_subscription(Odometry, '/Odometry', odometry, qos_profile_sensor_data)
+     mapper = subprocess.Popen(['ros2','run','fast_lio','fastlio_mapping','--ros-args',
+diff --git a/taskmgr/route.py b/taskmgr/route.py
+new file mode 100644
+index 0000000..8490458
+--- /dev/null
++++ b/taskmgr/route.py
+@@ -0,0 +1,141 @@
++"""Horizontal targets in the takeoff heading frame, independent of MAVLink."""
++import math
++import cmath
++
++
++def wrap(angle):
++    return math.atan2(math.sin(angle), math.cos(angle))
++
++
++def clearance(points, bearing):
++    # MID-360 axes to body FRD: forward = -X, right = Y.
++    import numpy as np
++    x, y, z = points
++    f = -x * math.cos(bearing) + y * math.sin(bearing)
++    side = x * math.sin(bearing) + y * math.cos(bearing)
++    r = np.hypot(x, y)
++    hits = r[(f > 0) & (abs(side) < .48) & (abs(z) < .45) & (r > .10) & np.isfinite(r)]
++    return float(np.partition(hits, 2)[2]) if len(hits) >= 3 else math.inf
++
++
++class Route:
++    def __init__(self, plan, origin, yaw, now, log):
++        self.plan, self.origin, self.initial = plan, complex(*origin), yaw
++        self.rotation = cmath.exp(1j*yaw)
++        self.xy, self.yaw = 0j, 0.
++        self.last = now
++        self.index = 0
++        self.start = self.stable = None
++        self.log = log
++        self.bias = 0.
++        self.height = plan.height
++        self.orbit = None
++        self.wait_clear = None
++        self.radius_limit = 2.8 if any(n=='orbit_front' for n,_ in plan.route) else 1.8
++
++    @property
++    def target(self):
++        p = self.origin + self.xy * self.rotation
++        return p.real, p.imag, wrap(self.initial + self.yaw)
++
++    def update(self, now, controller, pos, yaw, points, tof, ref):
++        dt = now - self.last
++        self.last = now
++        p = (complex(*pos)-self.origin) / self.rotation
++        heading = wrap(yaw-self.initial)
++        if not all(map(math.isfinite, (*pos, yaw, tof))) or abs(p-self.xy) > .65 or abs(p) > self.radius_limit:
++            raise ValueError('航迹偏离或定位无效')
++        # Compensate slow barometric drift on a flat floor. Vertical keeps checking both sensors.
++        self.bias += min(.08*dt, max(-.08*dt, .15*(controller.h-tof-self.bias)))
++        if controller.phase == 'route':
++            if abs(tof-self.height) > .25:
++                raise ValueError('航段高度偏离')
++            if self.wait_clear is not None:
++                from orbit import vertical_gap
++                if vertical_gap(points,-1,tof) < self.wait_clear:
++                    self.stable = None
++                elif self.stable is None:
++                    self.stable = now
++                elif now-self.stable >= 1.:
++                    self.log('descent clear, land')
++                    controller.phase = 'land'
++            else:
++                self.advance(now, dt, p, heading, points, controller, tof)
++            ref = self.height
++        return ref + self.bias
++
++    def advance(self, now, dt, p, heading, points, controller, tof):
++        name, value = self.plan.route[self.index]
++        if self.start is None:
++            self.start = now
++            self.log(f'begin {self.index} {name} {value} at={p.real:.3f},{p.imag:.3f}')
++        elapsed = now-self.start
++        timeout = 165 if name == 'orbit_front' else (value + 6 if name == 'hold' else 22)
++        if elapsed > timeout:
++            raise ValueError(f'{name} 超时')
++        done = False
++        reason = 'ok'
++        if name == 'altitude_to':
++            from orbit import vertical_gap
++            height, threshold = value
++            direction = 1 if height > tof else -1
++            gap = vertical_gap(points, direction, tof) if abs(height-tof) > .06 else math.inf
++            if gap < threshold:
++                self.height = tof
++                self.log(f'altitude blocked={gap:.3f} at={tof:.3f} cancel remaining route')
++                if direction < 0:
++                    self.wait_clear = threshold
++                    self.stable = None
++                    self.log('descent blocked, hold for clear path or manual takeover')
++                else:
++                    controller.phase = 'land'
++                return
++            self.height += max(-.18*dt, min(.18*dt, height-self.height))
++            done = abs(self.height-height)<.001 and abs(height-tof)<.06 and abs(controller.v)<.12
++        elif name == 'orbit_front':
++            from orbit import Orbit, front_target
++            if self.orbit is None:
++                target = front_target(points)
++                if target is None:
++                    if elapsed < 1.5:
++                        return
++                    self.log('no front target, cancel orbit')
++                    controller.phase = 'land'
++                    return
++                center = p + target*cmath.exp(1j*heading)
++                self.orbit = Orbit(center, *value)
++                self.log(f'center {center.real:.4f} {center.imag:.4f}')
++            done, reason = self.orbit.step(self,p,heading,points,dt,clearance)
++        elif name == 'move_to':
++            forward, right, stop_distance = value
++            dest = complex(forward, right)
++            delta = dest-p
++            gap = clearance(points, cmath.phase(delta)-heading) if abs(delta) > .06 else math.inf
++            if gap < stop_distance:
++                reason = f'blocked={gap:.3f} threshold={stop_distance:.2f}'
++                self.xy = p
++                done = True
++            else:
++                step = dest-self.xy
++                if abs(step):
++                    self.xy += step * min(1., .25*dt/abs(step))
++                done = abs(delta) < .06 and abs(self.xy-dest) < .001
++        elif name == 'yaw_to':
++            self.yaw = wrap(self.yaw + max(-.7*dt, min(.7*dt, wrap(value-self.yaw))))
++            done = abs(wrap(value-heading)) < .055 and abs(wrap(value-self.yaw)) < .001
++        elif name == 'hold':
++            done = abs(p-self.xy) < .09
++            if any(n=='altitude_to' for n,_ in self.plan.route):
++                done = done and abs(tof-self.height)<.08 and abs(controller.v)<.14
++        if not done:
++            self.stable = None
++            return
++        if self.stable is None:
++            self.stable = now
++        if reason == 'ok' and now-self.stable < (value if name == 'hold' else .35):
++            return
++        self.log(f'end {self.index} {name} {reason} at={p.real:.3f},{p.imag:.3f} yaw={math.degrees(heading):.1f}')
++        self.index += 1
++        self.start = self.stable = None
++        if self.index == len(self.plan.route):
++            controller.phase = 'land'
+diff --git a/taskmgr/orbit.py b/taskmgr/orbit.py
+new file mode 100644
+index 0000000..e5d9713
+--- /dev/null
++++ b/taskmgr/orbit.py
+@@ -0,0 +1,71 @@
++"""Front target acquisition and retrace on obstruction. Coordinates are forward/right/up."""
++import cmath
++import math
++import numpy as np
++
++
++def vertical_gap(points, direction, height):
++    x,y,z = points
++    dz = z*direction
++    mask = (np.hypot(x,y) < .48) & (dz > .10) & np.isfinite(dz)
++    if direction < 0:
++        # Exclude the known floor, not objects above it.
++        mask &= dz < height-.08
++    hits = dz[mask]
++    return float(np.partition(hits,2)[2]) if hits.size >= 3 else math.inf
++
++
++def front_target(points):
++    x,y,z = points
++    forward = -x
++    mask = (forward >= .75) & (forward <= 1.2) & (abs(y)<.35) & (abs(z)<.42)
++    if mask.sum() < 8:
++        return None
++    f = np.median(forward[mask])
++    band = mask & (abs(forward-f) < .09)
++    if band.sum() < 8:
++        return None
++    left,right = np.percentile(y[band],[3,97])
++    if right-left < .09 or abs(left+right) > .35:
++        return None
++    return complex(float(f),float((left+right)/2))
++
++
++class Orbit:
++    def __init__(self, center, turns, threshold):
++        self.center = center
++        self.limit = turns*math.tau
++        self.threshold = threshold
++        self.angle = 0.
++        self.returning = False
++        self.paused = False
++
++    def point(self, angle):
++        return self.center*(1-cmath.exp(-1j*angle))
++
++    def step(self, route, p, heading, points, dt, clearance):
++        sign = -1 if self.returning else 1
++        tangent = 1j*(self.center-route.xy)*sign
++        gap = clearance(points, cmath.phase(tangent)-heading)
++        if gap < self.threshold:
++            if self.returning:
++                if not self.paused:
++                    route.log(f'return blocked={gap:.3f} holding for clear path or manual takeover')
++                    route.xy = p
++                    self.paused = True
++                return False, 'ok'
++            self.returning = True
++            # Resume on the nearest phase of the arc already traversed.
++            error = cmath.phase((self.center-p)/(self.center-route.xy))
++            self.angle = max(0., min(self.angle,self.angle-error)) % math.tau
++            route.xy = p
++            route.log(f'orbit blocked={gap:.3f} retrace angle={self.angle:.3f}')
++            return False, 'ok'
++        if self.paused:
++            self.paused = False
++            route.log('return clear, resume retrace')
++        if abs(p-route.xy) < .32:
++            self.angle = min(self.limit, max(0., self.angle + sign*.22*dt/abs(self.center)))
++        route.xy = self.point(self.angle)
++        finished = self.angle == (0. if self.returning else self.limit)
++        return finished and abs(p)<.06, 'ok'
+diff --git a/taskmgr/klog.py b/taskmgr/klog.py
+new file mode 100644
+index 0000000..b1403c1
+--- /dev/null
++++ b/taskmgr/klog.py
+@@ -0,0 +1,98 @@
++"""Bounded async recorder. Frame axes are forward, right, up in metres."""
++import json
++import queue
++import threading
++import time
++from pathlib import Path
++
++
++class Recorder:
++    def __init__(self, path, live=False):
++        self.live = live
++        self.path = Path(path)
++        self.start = time.monotonic()
++        self.last = -1
++        self.frames = queue.Queue(4)
++        self.worker = threading.Thread(target=self.write,daemon=True)
++        self.worker.start()
++
++    def push(self, now, pos, yaw, points, phase, roll=0., pitch=0.):
++        if now-self.last < .19:
++            return
++        self.last = now
++        try:
++            self.frames.put_nowait((now-self.start,pos,yaw,points,phase,roll,pitch))
++        except queue.Full:
++            pass
++
++    def write(self):
++        import numpy as np
++        try:
++            self.path.parent.mkdir(parents=True,exist_ok=True)
++            from contextlib import nullcontext
++            output = nullcontext() if self.live else self.path.open('x',buffering=1)
++            with output as f:
++                while True:
++                    item = self.frames.get()
++                    if item is None:
++                        return
++                    t,pos,yaw,points,phase,roll,pitch = item
++                    x,y,z = points[:,::max(1,points.shape[1]//600)]
++                    cr,sr = np.cos(roll),np.sin(roll)
++                    cp,sp = np.cos(pitch),np.sin(pitch)
++                    ca,sa = np.cos(yaw),np.sin(yaw)
++                    # Sensor (-X,Y,-Z) -> body FRD -> local FRD -> display up.
++                    right,down = cr*y+sr*z,sr*y-cr*z
++                    forward,up = -cp*x+sp*down,-sp*x-cp*down
++                    xyz = np.column_stack((ca*forward-sa*right,sa*forward+ca*right,up))
++                    r = np.linalg.norm(xyz,axis=1)
++                    xyz = xyz[(r>.1)&(r<15)]+pos
++                    frame = [round(t,3),[round(float(v),3) for v in pos],round(yaw,4),
++                             phase,np.rint(xyz*100).astype(int).ravel().tolist()]
++                    line = json.dumps(frame,separators=(',',':'),allow_nan=False)+'\n'
++                    if self.live:
++                        temp = self.path.with_suffix('.tmp')
++                        temp.write_text(line)
++                        temp.replace(self.path)
++                    else:
++                        f.write(line)
++        except (ValueError,OSError) as exc:
++            print(f'klog: {exc}',flush=True)
++
++    def close(self):
++        if self.worker.is_alive():
++            try:
++                self.frames.put(None,timeout=.5)
++            except queue.Full:
++                return
++            self.worker.join(1)
++
++
++def lio_pose(p, q):
++    """Map camera_init/Livox orientation into the same FRD convention as ev.py."""
++    import math
++    w,x,y,z = q.w,-q.x,q.y,-q.z
++    yaw = math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
++    roll = math.atan2(2*(w*x+y*z),1-2*(x*x+y*y))
++    pitch = math.asin(max(-1., min(1.,2*(w*y-z*x))))
++    return (-p.x,p.y,p.z),yaw,roll,pitch
++
++
++def stream():
++    """Read the latest complete frame, without owning a ROS node or serial port."""
++    import os
++    path = Path(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'))/'uav-taskmgr/lidar.frame'
++    last = 0
++    while True:
++        try:
++            stamp = path.stat().st_mtime_ns
++            if stamp != last and time.time_ns()-stamp < 2_000_000_000:
++                print(path.read_text(), end='',flush=True)
++                last = stamp
++        except FileNotFoundError:
++            pass
++        time.sleep(.08)
++
++
++if __name__ == '__main__':
++    stream()
+diff --git a/taskmgr/map_view.py b/taskmgr/map_view.py
+new file mode 100644
+index 0000000..52625ad
+--- /dev/null
++++ b/taskmgr/map_view.py
+@@ -0,0 +1,98 @@
++"""Loopback-only LiDAR viewer, using the same validated frames for live and replay."""
++import http.server
++import json
++import math
++import os
++from pathlib import Path
++import subprocess
++import threading
++import webbrowser
++
++
++def decode(line):
++    if len(line)>65536:
++        raise ValueError('点云帧过长')
++    t,pos,yaw,phase,points = json.loads(line)
++    if (not isinstance(pos,list) or len(pos)!=3 or not isinstance(phase,str) or len(phase)>40
++            or not isinstance(points,list) or len(points)%3 or len(points)>6000
++            or not all(type(n) in (float,int) and abs(n)<1e6 for n in [t,*pos,yaw,*points])
++            or not math.isfinite(t) or t<0):
++        raise ValueError('无效点云帧')
++    return [t,pos,yaw,phase,points]
++
++
++def serve(path=None, live=False):
++    if path and (path.suffix!='.klog' or not path.is_file()):
++        raise ValueError('需要可读的 .klog 文件')
++    frames = []
++    if not live:
++        if not path or path.stat().st_size>128*1024*1024:
++            raise ValueError('请提供不超过 128 MiB 的 .klog 文件')
++        with path.open() as f:
++            for line in f:
++                frame = decode(line)
++                if frames and frame[0]<frames[-1][0]:
++                    raise ValueError('日志时间倒退')
++                frames.append(frame)
++        if not frames:
++            raise ValueError('日志无点云帧')
++    page = Path(__file__).with_name('map.html').read_bytes().replace(b'__LIVE__',b'true' if live else b'false')
++    class Handler(http.server.BaseHTTPRequestHandler):
++        def log_message(self,*args):
++            pass
++
++        def do_GET(self):
++            if self.headers.get('Host') != self.server.address:
++                return self.send_error(403)
++            if self.path == '/':
++                data, mime = page,'text/html'
++            elif self.path == '/frames':
++                data = json.dumps(frames[-1:] if live else frames,separators=(',',':')).encode()
++                mime = 'application/json'
++            else:
++                return self.send_error(404)
++            self.send_response(200)
++            self.send_header('Content-Type',mime+'; charset=utf-8')
++            self.send_header('Cache-Control','no-store')
++            self.send_header('Content-Length',str(len(data)))
++            self.end_headers()
++            self.wfile.write(data)
++    with http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
++        server.address = '127.0.0.1:'+str(server.server_port)
++        url = 'http://'+server.address+'/'
++        proc = None
++        if live:
++            if path:
++                stream = path.open()
++            else:
++                proc = subprocess.Popen(['ssh','-T','-o','BatchMode=yes','kamome-jetson',
++                                         'python3 -u ~/uav/taskmgr/klog.py'],stdout=subprocess.PIPE,text=True)
++                stream = proc.stdout
++
++            def feed():
++                import time
++                with stream:
++                    while True:
++                        line = stream.readline()
++                        if not line:
++                            if proc:
++                                print('Jetson 点云连接已断开',flush=True)
++                                return
++                            time.sleep(.1)
++                            continue
++                        try:
++                            frames[:] = [decode(line)]
++                        except (ValueError,TypeError):
++                            continue
++            threading.Thread(target=feed,daemon=True).start()
++        print(url,flush=True)
++        try:
++            if not os.getenv('KAMOME_NO_BROWSER'):
++                webbrowser.open(url)
++            server.serve_forever()
++        except KeyboardInterrupt:
++            pass
++        finally:
++            if proc:
++                proc.terminate()
++                proc.wait(timeout=5)
+diff --git a/taskmgr/map.html b/taskmgr/map.html
+new file mode 100644
+index 0000000..9228416
+--- /dev/null
++++ b/taskmgr/map.html
+@@ -0,0 +1,113 @@
++<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
++<title>KAMOME · 点云地图</title>
++<style>
++*{box-sizing:border-box}
++body{margin:0;background:#000;color:#fff;color-scheme:dark;font:14px system-ui,sans-serif;overflow:hidden}
++canvas{display:block;touch-action:none;cursor:grab;background:#000}
++canvas:active{cursor:grabbing}
++header,footer,.tools,aside{position:fixed;display:flex;align-items:center}
++header{inset:0 0 auto;padding:22px 26px;justify-content:space-between;pointer-events:none}
++strong{letter-spacing:3px;font-size:15px}
++small,#status{color:#aaa;font-size:12px;font-weight:400}
++aside{top:76px;left:26px;gap:8px;flex-direction:column;align-items:stretch;pointer-events:none;text-shadow:0 1px 3px #000}
++#xyz{font:15px/1.7 monospace;white-space:pre}
++#phase{font-size:13px;font-weight:500}
++.tools{right:26px;top:75px;gap:7px}
++button,select{background:#000;color:#fff;border:1px solid #393939;border-radius:8px;font:inherit;cursor:pointer;height:36px;padding:0 13px}
++button:hover,select:hover{border-color:#888;background:#171717}
++:focus-visible{outline:2px solid #fff;outline-offset:3px}
++footer{bottom:24px;left:50%;transform:translateX(-50%);width:min(90%,880px);gap:16px;background:#000;border:1px solid #303030;border-radius:13px;padding:12px}
++#play{background:#fff;color:#000;border-color:#fff;font-weight:600;min-width:64px}
++#play:hover{background:#ddd}
++input{flex:1;min-width:40px;accent-color:#fff;cursor:pointer}
++#time{font:13px monospace;white-space:nowrap;color:#ddd}
++body.live footer{display:none}
++@media(max-width:640px){
++ header{padding:16px}strong{font-size:13px}
++ .tools{right:14px;top:61px;flex-direction:column;gap:6px}
++ aside{top:60px;left:16px;gap:5px}
++ #xyz{font-size:13px}small,#status{font-size:11px}
++ button,select{height:33px;padding:0 9px;font-size:12px}
++ .tools button{width:44px;padding:0}
++ #plus,#minus{font-size:17px}
++ footer{width:calc(100% - 24px);bottom:13px;gap:8px;padding:9px}
++ #play{min-width:49px}#time{font-size:11px}
++}
++@media(max-width:360px){footer{display:grid;grid-template-columns:auto 1fr auto}input{grid-row:1;grid-column:1/-1;width:100%}#time{text-align:center}}
++</style>
++<canvas></canvas><header><strong>KAMOME</strong><b id="status">正在连接</b></header>
++<aside><small>飞机位置 &nbsp; / &nbsp; m</small><div id="xyz">等待定位</div><b id="phase"></b><small id="count"></small></aside>
++<div class="tools"><button id="topview">俯视</button><button id="reset">复位</button><button id="plus">＋</button><button id="minus">－</button></div>
++<footer><button id="play">暂停</button><span id="time"></span><input type="range" id="seek" min="0" max="100" step=".01" value="0" aria-label="回放进度"><select id="speed" aria-label="播放速度"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select></footer>
++<script>
++const live=__LIVE__, $=id=>document.getElementById(id), canvas=document.querySelector('canvas'), c=canvas.getContext('2d')
++const names={lio:'实时建图',hold:'悬停',takeoff:'起飞',land:'降落',orbit_front:'绕行',return:'沿弧返航',altitude_to:'变高',move_to:'平移',yaw_to:'偏航'}
++let frames=[], voxels=new Map(), trail=[], frame=null, idx=0, elapsed=0, duration=0, playing=true, last=0, lastRx=0
++let az=.49, tilt=.59, zoom=1, drag=null, dirty=true, w,h
++if(live)document.body.classList.add('live')
++function resize(){w=innerWidth;h=innerHeight;const d=Math.min(2,devicePixelRatio);canvas.width=w*d;canvas.height=h*d;canvas.style.width=w+'px';canvas.style.height=h+'px';c.setTransform(d,0,0,d,0,0);dirty=true}
++onresize=resize;resize()
++function clearMap(){idx=0;frame=null;trail=[];voxels.clear();dirty=true}
++function add(f){
++ frame=f;let a=f[4]
++ for(let j=0;j<a.length;j+=3){
++  const key=Math.round(a[j]/6)+','+Math.round(a[j+1]/6)+','+Math.round(a[j+2]/6)
++  if(!voxels.has(key)&&voxels.size>=65000)voxels.delete(voxels.keys().next().value)
++  voxels.set(key,[a[j]/100,a[j+1]/100,a[j+2]/100])
++ }
++ trail.push(f[1]);if(trail.length>4500)trail.shift();dirty=true
++}
++function draw(){
++ dirty=false;c.clearRect(0,0,w,h)
++ const k=Math.min(w/12,(h-110)/10.2)*zoom, ca=Math.cos(az),sa=Math.sin(az),ct=Math.cos(tilt),st=Math.sin(tilt)
++ function project(x,y,z){return [w/2+k*(y*ca-x*sa),h*(w <= 640 ? .55 : .50)-k*((x*ca+y*sa)*st+(z-.65)*ct)]}
++ function line(a,b,color,width=1){c.lineWidth=width;c.strokeStyle=color;c.beginPath();c.moveTo(...project(...a));c.lineTo(...project(...b));c.stroke()}
++ for(let i=-5;i<=5;i++){line([i,-5,0],[i,5,0],'#242424');line([-5,i,0],[5,i,0],'#242424')}
++ c.font='12px system-ui';c.fillStyle='#999'
++ c.fillText('前 +X',...project(5.2,0,0));c.fillText('右 +Y',...project(0,5.2,0))
++ if(!frame)return
++ const palette=['#4b86bd','#53a4d0','#4dc6d5','#6bdfc4','#b5e8a8']
++ for(const p of voxels.values()){
++  let [x,y]=project(...p);c.fillStyle=palette[Math.min(4,Math.max(0,Math.floor(p[2]*2)))];c.fillRect(x,y,2,2)
++ }
++ c.strokeStyle='#fff';c.lineWidth=2.3;c.beginPath();for(const p of trail)c.lineTo(...project(...p));c.stroke()
++ const [t,p,yaw,phase]=frame,[x,y,z]=p,[u,v]=project(...p)
++ c.setLineDash([4,4]);line([x,y,0],p,'#aaa');c.setLineDash([])
++ c.save();c.translate(u,v);c.rotate(Math.atan2(-Math.cos(yaw-az)*st,Math.sin(yaw-az)))
++ c.fillStyle='#fff';c.strokeStyle='#000';c.lineWidth=2;c.beginPath();c.moveTo(14,0);c.lineTo(-8,8);c.lineTo(-4,0);c.lineTo(-8,-8);c.closePath();c.fill();c.stroke();c.restore()
++ $('xyz').textContent=p.map((n,i)=>'XYZ'[i]+'   '+n.toFixed(3).padStart(7)).join('\n')
++ $('phase').textContent=names[phase]||phase
++ $('count').textContent=voxels.size.toLocaleString()+' 个地图点'
++}
++function seek(t){
++ elapsed=Math.min(duration,t);if(idx&&frames[idx-1][0]>elapsed+frames[0][0])clearMap()
++ while(idx<frames.length&&frames[idx][0]<=elapsed+frames[0][0]+.0001)add(frames[idx++])
++ $('seek').value=elapsed;$('time').textContent=elapsed.toFixed(1)+' / '+duration.toFixed(1)+' s'
++}
++function toggle(v){playing=v;$('play').textContent=v?'暂停':'播放'}
++function tick(now){
++ if(!live&&frames.length&&playing){seek(elapsed+Math.min(.2,(now-last)/1000)*parseFloat($('speed').value));if(elapsed>=duration)toggle(false)}
++ last=now;if(dirty)draw();requestAnimationFrame(tick)
++}
++$('play').onclick=()=>{if(!frames.length)return;if(elapsed>=duration)seek(0);toggle(!playing)}
++$('seek').oninput=e=>{if(frames.length){toggle(false);seek(+e.target.value)}}
++function scale(f){zoom=Math.min(12,Math.max(.25,zoom*f));dirty=true}
++$('plus').onclick=()=>scale(1.2);$('minus').onclick=()=>scale(1/1.2)
++$('topview').onclick=()=>{az=0;tilt=Math.PI/2;dirty=true}
++$('reset').onclick=canvas.ondblclick=()=>{az=.49;tilt=.59;zoom=1;dirty=true}
++canvas.onwheel=e=>{e.preventDefault();scale(Math.exp(-e.deltaY*.001))}
++canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]}
++canvas.onpointermove=e=>{if(drag){az+=(e.clientX-drag[0])*.008;tilt=Math.max(-1.5,Math.min(Math.PI/2,tilt+(e.clientY-drag[1])*.008));drag=[e.clientX,e.clientY];dirty=true}}
++canvas.onpointerup=canvas.onpointercancel=()=>drag=null
++async function load(){
++ try{
++ const data=await (await fetch('/frames')).json()
++ if(live){
++ let f=data[0];if(f&&(!frame||f[0]!==frame[0])){if(frame&&f[0]<frame[0])clearMap();add(f);lastRx=Date.now()}
++ $('status').textContent=Date.now()-lastRx>1800?'等待点云更新':'● 正在接收'
++ }else{frames=data;duration=data.at(-1)[0]-data[0][0];$('seek').max=duration;seek(0);$('status').textContent=data.length+' 帧'}
++ }catch(e){$('status').textContent='数据连接中断'}
++ if(live)setTimeout(load,150)
++}
++load();requestAnimationFrame(tick)
++</script></html>

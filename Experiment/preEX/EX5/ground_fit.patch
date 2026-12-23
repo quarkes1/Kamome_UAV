@@ -1,0 +1,88 @@
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -26,7 +26,8 @@
+ 
+ def run(plan, inspect=False, observe=False, dry=False):
+     observation_seconds = 180 if "--survey" in sys.argv and observe else 25
+-    from sphere import Mount, GroundReference, hazard
++    from sphere import Mount, hazard
++    from ground_fit import StaticGround
+     from obstacle_map import Memory
+     from flight_guard import FlightGuard
+     sweep = FlightGuard(plan)
+@@ -38,7 +39,7 @@
+         mount = Mount(0.,0.,None,.30)
+         if path.is_file():
+             mount = Mount(**json.loads(path.read_text()))
+-    reference = GroundReference(mount) if mount else None
++    reference = StaticGround(mount) if mount else None
+     rclpy.init()
+     node = rclpy.create_node('kamome_flight')
+     data, seen, stamps = {}, {}, {}
+@@ -114,7 +115,8 @@
+         # The newest raw scan may precede its matching odometry callback.
+         if memory.scan is not data['points']:
+             issue = hazard(data['points'], mount, (up[0],-up[1],up[2]),
+-                           data['lio'][2]-memory.anchor[2], rise, radius)
++                           data['lio'][2]-memory.anchor[2], rise, radius,
++                           pose=(memory.pose[0]-memory.anchor,memory.pose[1]))
+             if issue and issue != '下方地面覆盖不足':
+                 return issue
+         return memory.check(mount,rise,radius)
+@@ -361,15 +363,17 @@
+                         and math.hypot(att.rollspeed,att.pitchspeed,att.yawspeed)<.08):
+                     first = reference.mount is None
+                     if memory.pose is not None:
+-                        mount = reference.observe(memory.last, memory.scan, memory.pose[1][2])
++                        mount = reference.observe(memory.last, memory.scan, memory.pose[1], tof, memory.pose[0]-memory.anchor)
+                     if first and reference.mount:
+                         print(f'地面标定 光心高度 {mount.ground_height:.3f} m',flush=True)
+                 elif not armed:
+                     reference.reset()
+                     mount = None
+                 problem = sweep.evaluate(memory,reference.mount)
++                if problem and reference.mount is None:
++                    problem += ' · '+reference.reason
+                 if not problem:
+-                    problem = ('等待静止地面多帧标定' if reference.mount is None else
++                    problem = (reference.reason if reference.mount is None else
+                                map_check(0.))
+                 if problem:
+                     if edge or gate.since is not None:
+--- a/taskmgr/kmgr.py
++++ b/taskmgr/kmgr.py
+@@ -170,7 +170,7 @@
+             return self.plan.height
+         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:
+             raise ValueError('起飞或保持超时')
+-        feedback = tof if self.plan.route else self.h
++        feedback = self.h
+         if abs(feedback-self.plan.height) < .08 and abs(self.v) < .14:
+             if self.stable is None:
+                 self.stable = now
+--- a/taskmgr/route.py
++++ b/taskmgr/route.py
+@@ -16,7 +16,6 @@
+         self.index = 0
+         self.start = self.stable = None
+         self.log = log
+-        self.bias = 0.
+         from sphere import Stop
+         self.stop = Stop()
+ 
+@@ -36,13 +35,11 @@
+             self.stop_height = controller.h
+         if self.stop.check(self, pos, yaw, problem):
+             return self.stop_height
+-        # Compensate slow barometric drift on a flat floor. Vertical keeps checking both sensors.
+-        self.bias += min(.08*dt, max(-.08*dt, .15*(controller.h-tof-self.bias)))
+         if controller.phase == 'route':
+-            if abs(tof-self.plan.height) > .25:
++            if max(abs(tof-self.plan.height),abs(controller.h-self.plan.height)) > .25:
+                 raise ValueError('航段高度偏离')
+             self.advance(now, dt, p, heading, points, controller)
+-        return ref + self.bias
++        return ref
+ 
+     def advance(self, now, dt, p, heading, points, controller):
+         name, value = self.plan.route[self.index]

@@ -1,0 +1,6 @@
+after warmup
+/livox/lidar 244 median_ms 100.29 max_ms 110.54
+/livox/imu 4869 median_ms 4.97 max_ms 12.02
+/Odometry 243 median_ms 101.82 max_ms 134.43
+camera 714 median_ms 33.31 max_ms 55.3
+overlap_s 24.009

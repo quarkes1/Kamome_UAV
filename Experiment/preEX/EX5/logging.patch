@@ -1,0 +1,205 @@
+--- a/taskmgr/worker.py
++++ b/taskmgr/worker.py
+@@ -21,6 +21,7 @@
+ seen = {}
+ stamps = {}
+ counts = {"lidar": 0, "imu": 0}
++latest = None
+ 
+ 
+ def sample_stamp(key, payload):
+@@ -55,6 +56,9 @@
+     stamps[key] = ns
+     seen[key] = time.monotonic()
+     counts[key] += 1
++    if key == 'lidar' and sys.argv[1]=='lio':
++        global latest
++        latest = payload
+ 
+ 
+ for key, cls in (("lidar", CustomMsg), ("imu", Imu)):
+@@ -73,6 +77,10 @@
+ mapper = None
+ if sys.argv[1] == "lio":
+     from nav_msgs.msg import Odometry
++    from klog import Recorder, lio_pose
++    from cloud import unpack
++    runtime = Path(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'))
++    live = Recorder(runtime/'uav-taskmgr/lidar.frame',live=True)
+     def odometry(msg):
+         stamp = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
+         pos = msg.pose.pose.position
+@@ -82,6 +90,12 @@
+             stamps['lio'] = stamp
+             seen['lio'] = time.monotonic()
+             counts['lio'] += 1
++            if latest is not None and abs(stamp-stamps['lidar']) < 200_000_000:
++                position,yaw,roll,pitch = lio_pose(pos,q)
++                try:
++                    live.push(time.monotonic(),position,yaw,unpack(latest),'lio',roll,pitch)
++                except ValueError as exc:
++                    print(f'无效预览帧 {exc}',flush=True)
+     counts['lio'] = 0
+     node.create_subscription(Odometry, '/Odometry', odometry, qos_profile_sensor_data)
+     mapper = subprocess.Popen(['ros2','run','fast_lio','fastlio_mapping','--ros-args',
+--- /dev/null
++++ b/taskmgr/klog.py
+@@ -0,0 +1,98 @@
++"""Bounded async recorder. Frame axes are forward, right, up in metres."""
++import json
++import queue
++import threading
++import time
++from pathlib import Path
++
++
++class Recorder:
++    def __init__(self, path, live=False):
++        self.live = live
++        self.path = Path(path)
++        self.start = time.monotonic()
++        self.last = -1
++        self.frames = queue.Queue(4)
++        self.worker = threading.Thread(target=self.write,daemon=True)
++        self.worker.start()
++
++    def push(self, now, pos, yaw, points, phase, roll=0., pitch=0.):
++        if now-self.last < .19:
++            return
++        self.last = now
++        try:
++            self.frames.put_nowait((now-self.start,pos,yaw,points,phase,roll,pitch))
++        except queue.Full:
++            pass
++
++    def write(self):
++        import numpy as np
++        try:
++            self.path.parent.mkdir(parents=True,exist_ok=True)
++            from contextlib import nullcontext
++            output = nullcontext() if self.live else self.path.open('x',buffering=1)
++            with output as f:
++                while True:
++                    item = self.frames.get()
++                    if item is None:
++                        return
++                    t,pos,yaw,points,phase,roll,pitch = item
++                    x,y,z = points[:,::max(1,points.shape[1]//600)]
++                    cr,sr = np.cos(roll),np.sin(roll)
++                    cp,sp = np.cos(pitch),np.sin(pitch)
++                    ca,sa = np.cos(yaw),np.sin(yaw)
++                    # Sensor (-X,Y,-Z) -> body FRD -> local FRD -> display up.
++                    right,down = cr*y+sr*z,sr*y-cr*z
++                    forward,up = -cp*x+sp*down,-sp*x-cp*down
++                    xyz = np.column_stack((ca*forward-sa*right,sa*forward+ca*right,up))
++                    r = np.linalg.norm(xyz,axis=1)
++                    xyz = xyz[(r>.1)&(r<15)]+pos
++                    frame = [round(t,3),[round(float(v),3) for v in pos],round(yaw,4),
++                             phase,np.rint(xyz*100).astype(int).ravel().tolist()]
++                    line = json.dumps(frame,separators=(',',':'),allow_nan=False)+'\n'
++                    if self.live:
++                        temp = self.path.with_suffix('.tmp')
++                        temp.write_text(line)
++                        temp.replace(self.path)
++                    else:
++                        f.write(line)
++        except (ValueError,OSError) as exc:
++            print(f'klog: {exc}',flush=True)
++
++    def close(self):
++        if self.worker.is_alive():
++            try:
++                self.frames.put(None,timeout=.5)
++            except queue.Full:
++                return
++            self.worker.join(1)
++
++
++def lio_pose(p, q):
++    """Map camera_init/Livox orientation into the same FRD convention as ev.py."""
++    import math
++    w,x,y,z = q.w,-q.x,q.y,-q.z
++    yaw = math.atan2(2*(w*z+x*y),1-2*(y*y+z*z))
++    roll = math.atan2(2*(w*x+y*z),1-2*(x*x+y*y))
++    pitch = math.asin(max(-1., min(1.,2*(w*y-z*x))))
++    return (-p.x,p.y,p.z),yaw,roll,pitch
++
++
++def stream():
++    """Read the latest complete frame, without owning a ROS node or serial port."""
++    import os
++    path = Path(os.environ.get('XDG_RUNTIME_DIR',f'/run/user/{os.getuid()}'))/'uav-taskmgr/lidar.frame'
++    last = 0
++    while True:
++        try:
++            stamp = path.stat().st_mtime_ns
++            if stamp != last and time.time_ns()-stamp < 2_000_000_000:
++                print(path.read_text(), end='',flush=True)
++                last = stamp
++        except FileNotFoundError:
++            pass
++        time.sleep(.08)
++
++
++if __name__ == '__main__':
++    stream()
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -14,6 +14,7 @@
+ from pymavlink import mavutil
+ from cloud import scan, unpack
+ from route import Route
++from klog import Recorder, lio_pose
+ import rclpy
+ from rclpy.qos import qos_profile_sensor_data
+ from livox_ros_driver2.msg import CustomMsg
+@@ -39,8 +40,7 @@
+             stamps['cloud'] = stamp
+             points = unpack(raw)
+             record('cloud',scan(points))
+-            if plan.route:
+-                data['points'] = points
++            data['points'] = points
+     def imu(msg):
+         stamp = (msg.header.stamp.sec,msg.header.stamp.nanosec)
+         if stamp > stamps.get('imu',(0,0)):
+@@ -60,6 +60,7 @@
+     c = mavutil.mavlink_connection(ports[0],baud=115200,source_system=252,source_component=191)
+     c.port.exclusive=True
+     ev = ExternalVision()
++    recorder = None
+     def odom(msg):
+         if inspect or not fresh('HEARTBEAT',1.6) or not fresh('cloud',.35) or not fresh('imu',.15):
+             return
+@@ -77,6 +78,10 @@
+         try:
+             if ev.forward(c.mav,stamp,(p.x,p.y,p.z),(q.w,q.x,q.y,q.z)):
+                 record('lio',(p.x,p.y,p.z))
++                if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
++                    position,yaw,roll,pitch = lio_pose(p,q)
++                    phase = 'land' if landing else controller.phase
++                    recorder.push(clock(),position,yaw,data['points'],phase,roll,pitch)
+         except ValueError as exc:
+             seen.pop('lio',None)
+             if controller or edge:
+@@ -354,6 +359,11 @@
+                     continue
+                 origin=(pos.x,pos.y,pos.z)
+                 controller=Vertical(plan,now)
++                if not dry:
++                    try:
++                        recorder = Recorder(Path.home()/'.local/state/kamome/maps'/f'{time.time_ns()}.klog')
++                    except (RuntimeError, OSError) as exc:
++                        print(f'点云记录启动失败 {exc}',flush=True)
+                 if plan.route:
+                     route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
+                 t0=sum(baseline)/len(baseline)
+@@ -400,6 +410,8 @@
+         c.close()
+         node.destroy_node()
+         rclpy.try_shutdown()
++        if recorder:
++            recorder.close()
+ 
+ 
+ if __name__=='__main__':

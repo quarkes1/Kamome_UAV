@@ -20,6 +20,8 @@ def sensors(z, az, x=0., y=0.):
 
 
 def simulate(plan):
+    if plan.landmark:
+        raise ValueError('地标任务需要相机仿真，请使用地标搜索 SITL 场景')
     z = speed = az = 0.
     controller = Vertical(plan, 0)
     trace = ['lidar_init', 'takeoff']
@@ -28,6 +30,7 @@ def simulate(plan):
     if plan.route:
         from route import Route, wrap
         events = []
+        chair = any(n=='orbit_front' for n,_ in plan.route)
         route = Route(plan, (0,0), 0, 0, events.append)
         xy = velocity = 0j
         yaw = 0.
@@ -37,9 +40,10 @@ def simulate(plan):
         if controller.phase == 'land':
             ref = max(0., z-.18)
         else:
-            ref = controller.step(t, z, tof-.16, imu, velocity_up=speed)
+            ref = controller.step(t, z, tof-.16, imu, velocity_up=speed, lio_up=z)
             if route:
-                ref = route.update(t, controller, (xy.real,xy.imag),yaw,z,ref)
+                points = chair_scan(xy,yaw,z) if chair else room_scan(xy,yaw)
+                ref = route.update(t, controller, (xy.real,xy.imag),yaw,points,z,ref)
                 x,y,angle = route.target
                 velocity += .05*(6*(complex(x,y)-xy)-4*velocity)
                 xy += .05*velocity
@@ -53,8 +57,54 @@ def simulate(plan):
         if controller.phase == 'land' and z < .01 and abs(speed)<.05:
             trace.append('wait_for_lock')
             if route:
-                trace = trace[:3] + [name for name,_ in plan.route] + ['land','wait_for_lock']
+                trace = trace[:3] + [e.split()[2] for e in events if e.startswith('begin ')] + ['land','wait_for_lock']
             return dict(backend='model', **(dict(events=events, final_xy=[xy.real,xy.imag]) if route else {}), stages=trace, peak_m=round(peak,3),
                         duration_s=round(t+2,2), hold_s=plan.seconds,
                         lidar_points=len(cloud),camera_bytes=len(frame), armed=False, physical_output=False)
     raise RuntimeError('模拟任务未完成')
+
+
+def room_scan(position, heading, blocked=False):
+    """360 azimuth rays in the takeoff frame. Walls ±4m and optional test posts."""
+    import numpy as np
+    angles = np.arange(720)*math.pi/360
+    dx, dy = np.cos(angles+heading), np.sin(angles+heading)
+    x, y = position.real, position.imag
+    with np.errstate(divide='ignore'):
+        distance = np.minimum((np.copysign(4.,dx)-x)/dx, (np.copysign(4.,dy)-y)/dy)
+    if blocked:
+        for cx, cy in ((0.,-.78),(0.,1.45)):
+            proj = (cx-x)*dx + (cy-y)*dy
+            disc = proj**2 - (cx-x)**2 - (cy-y)**2 + .12**2
+            hit = (disc >= 0) & (proj > 0)
+            distance[hit] = np.minimum(distance[hit], proj[hit]-np.sqrt(disc[hit]))
+    return np.array([-distance*np.cos(angles), distance*np.sin(angles), np.zeros_like(angles)])
+
+
+def chair_scan(position, heading, height, scenario='normal'):
+    """Ray intersections with room walls, chair back and optional obstructions."""
+    import numpy as np
+    scan = room_scan(position,heading)
+    angle = np.arange(720)*math.pi/360
+    dx,dy = np.cos(angle+heading),np.sin(angle+heading)
+    x,y = position.real,position.imag
+    depth = np.hypot(*scan[:2])
+    levels = []
+    for dz in (-.3,0.,.22,.55):
+        distance = depth.copy()
+        if .42 <= height+dz <= 1.04 and scenario!='missing':
+            with np.errstate(divide='ignore',invalid='ignore'):
+                chair = (1.-x)/dx
+                hit = (chair > 0) & (abs(y+chair*dy)<.21)
+            distance[hit] = np.minimum(distance[hit],chair[hit])
+        if scenario == 'blocked':
+            # Vertical post near the far side of the first quarter arc.
+            rx,ry = 1.35-x, .94-y
+            proj = rx*dx+ry*dy
+            disc = proj**2-rx**2-ry**2+.12**2
+            hit = (proj>0)&(disc>=0)
+            distance[hit] = np.minimum(distance[hit],proj[hit]-np.sqrt(disc[hit]))
+        levels.append(np.array([-distance*np.cos(angle),distance*np.sin(angle),np.full(720,dz)]))
+    if scenario == 'ceiling':
+        levels.append(np.array([[.16,.18,.20,.22],[0.]*4,[1.92-height]*4]))
+    return np.concatenate(levels,axis=1)

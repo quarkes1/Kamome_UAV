@@ -1,0 +1,7 @@
+scans 244 ground/overhead median hits within 0.48m 0.0 0.0
+sector p05 median m, from forward clockwise [2.329 1.686 1.509 1.733 2.202 2.486 2.52  2.783]
+EX6 8 headings min third return m [2.066 1.689 1.479 1.736 2.191 2.704 2.5   2.616]
+EX6 missing or blocked headings [0 0 0 0 0 0 0 0]
+occupied XY cells at sensor height ±0.35 m 3883
+uncertified: ground-level samples cannot verify flight-height corridors
+patrol and sweep nominal max axis 0.62

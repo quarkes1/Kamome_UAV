@@ -53,6 +53,8 @@ bash taskmgr/ctl status
 
 发布或服务启动后自动加载的 mission 由板端独占飞控与雷达。此时 health 返回任务进程报告，不启动独立串口采样。running 只代表进程在更新，需另查 detail 中的等待条件、上锁状态和传感器状态。任务阶段变化写入用户服务日志。用 `./kamome watch` 查看实时状态和最近一轮起降时刻。失败暂停跨服务重启保留，按[双次 SA 恢复](../missions/README.md#任务失败后的遥控恢复)处理。正常任务具备真实爬升能力。已通过[自动起降实机验收](../logs/261210/README.md)。使用前核对[安全条件](../docs/SAFETY.md)。只有确认已上锁并隔离动力后，才可停止任务并执行 `./kamome clear` 撤销下次加载。
 
+任务可选用 `KAMOME_ULOG_DIR` 录制 PX4 ULog。该功能使用飞行进程的既有串口，录制就绪纳入交接前检查。ToF 仅显示和记录。见[联录配置](../docs/SOFTWARE.md#px4-ulog-与传感器联录)。
+
 若用户日志为空，Jetson 上可用 `sudo journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service` 查看本次开机记录。该记录无法替代独立飞行数据记录器。
 
 软件默认 `KAMOME_MISSION_PROFILE=bench`，板端用户服务配置保存在 `~/.config/systemd/user/taskmgr.service.d/profile.conf`。2026-12-20 拆桨复测后已在动力隔离下切至 `flight`。每次操作前检查状态中的 profile，见[机载测试配置](../missions/README.md#机载测试配置)。

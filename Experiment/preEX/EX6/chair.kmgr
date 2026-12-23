@@ -1,0 +1,9 @@
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+altitude_to(1.6m, 0.8m);
+hold(3s);
+altitude_to(0.8m, 0.8m);
+orbit_front(2, 0.8m);
+land();
+wait_for_lock();

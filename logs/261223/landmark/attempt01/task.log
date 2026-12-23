@@ -1,0 +1,26 @@
+Dec 23 13:58:18 localhost.localdomain python3[2254]: 启动后 709.5s  预发送零速度 · mode=2 · 已解锁 · landed=1 · LIO -0.05,0.01,-0.07 · PX4 0.00,-0.01 yaw=-1.631 · flags=431 · ToF=16cm · SA/SD 2000/999
+Dec 23 13:58:20 localhost.localdomain python3[2254]: 启动后 711.0s  允许 SD 低→高 · mode=2 · 已解锁 · landed=1 · LIO -0.04,0.01,-0.07 · PX4 0.00,-0.01 yaw=-1.632 · flags=431 · ToF=16cm · SA/SD 2000/999
+Dec 23 13:58:29 localhost.localdomain python3[2254]: 启动后 720.2s  takeoff · -0.00 m · 19880 点 · mode=6 · 已解锁 · landed=1 · LIO -0.04,0.01,-0.07 · PX4 0.00,-0.01 yaw=-1.632 · flags=431 · ToF=16cm · SA/SD 2000/2000
+Dec 23 13:58:32 localhost.localdomain python3[10891]: Traceback (most recent call last):
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/home/nvidia/uav/taskmgr/worker.py", line 107, in <module>
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     rclpy.spin_once(node, timeout_sec=0.1)
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 226, in spin_once
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     executor.spin_once(timeout_sec=timeout_sec)
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 934, in spin_once
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     self._spin_once_impl(timeout_sec)
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     handler, entity, node = self.wait_for_ready_callbacks(
+Dec 23 13:58:32 localhost.localdomain python3[10891]:                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     return next(self._cb_iter)
+Dec 23 13:58:32 localhost.localdomain python3[10891]:            ^^^^^^^^^^^^^^^^^^^
+Dec 23 13:58:32 localhost.localdomain python3[10891]:   File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 793, in _wait_for_ready_callbacks
+Dec 23 13:58:32 localhost.localdomain python3[10891]:     raise ExternalShutdownException()
+Dec 23 13:58:32 localhost.localdomain python3[10891]: rclpy.executors.ExternalShutdownException
+Dec 23 13:58:32 localhost.localdomain python3[10635]: Traceback (most recent call last):
+Dec 23 13:58:32 localhost.localdomain python3[10635]:   File "/home/nvidia/uav/taskmgr/flight.py", line 444, in <module>
+Dec 23 13:58:32 localhost.localdomain python3[10635]:     run(plan,args.inspect,args.observe,args.dry)
+Dec 23 13:58:32 localhost.localdomain python3[10635]:   File "/home/nvidia/uav/taskmgr/flight.py", line 384, in run
+Dec 23 13:58:32 localhost.localdomain python3[10635]:     raise RuntimeError('位置偏离')
+Dec 23 13:58:32 localhost.localdomain python3[10635]: RuntimeError: 位置偏离
+Dec 23 13:58:33 localhost.localdomain python3[2254]: 启动后 724.2s  mission 进程退出 1

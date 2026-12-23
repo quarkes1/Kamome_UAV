@@ -1,0 +1,17 @@
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+move_to(0m, -1m);
+hold(1s);
+move_to(0m, 0m);
+move_to(0m, 1m, 1.0m);
+hold(1s);
+move_to(0m, 0m);
+move_to(-1m, 0m);
+hold(1s);
+move_to(0m, 0m);
+move_to(1m, 0m);
+hold(1s);
+move_to(0m, 0m);
+land();
+wait_for_lock();

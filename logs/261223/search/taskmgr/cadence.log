@@ -1,0 +1,12 @@
+freeze False phases ['patrol', 'search', 'align', 'descend', 'land'] losses 0 result book
+freeze True phases ['patrol', 'search', 'align', 'descend', 'recover', 'takeover'] losses 1 result None
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 1.949s
+
+OK
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.491s
+
+OK

@@ -1,0 +1,7 @@
+// EX5 单项试验。仅适用于已核验的平地和前方固定实物。
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+brake_test();
+land();
+wait_for_lock();

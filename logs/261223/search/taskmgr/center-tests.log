@@ -1,0 +1,15 @@
+test_angles (__main__.Tests.test_angles) ... ok
+test_boundary (__main__.Tests.test_boundary) ... ok
+test_centered_handoff (__main__.Tests.test_centered_handoff) ... ok
+test_good (__main__.Tests.test_good) ... ok
+test_lost (__main__.Tests.test_lost) ... ok
+test_patrol (__main__.Tests.test_patrol) ... ok
+test_reacquire (__main__.Tests.test_reacquire) ... ok
+test_repeated_loss_budget (__main__.Tests.test_repeated_loss_budget) ... ok
+test_timeout (__main__.Tests.test_timeout) ... ok
+test_unsafe (__main__.Tests.test_unsafe) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.933s
+
+OK

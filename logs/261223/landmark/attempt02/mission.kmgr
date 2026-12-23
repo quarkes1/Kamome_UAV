@@ -1,0 +1,11 @@
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+yaw_to(45deg);
+hold(2s);
+yaw_to(-45deg);
+hold(2s);
+yaw_to(0deg);
+hold(3s);
+land();
+wait_for_lock();

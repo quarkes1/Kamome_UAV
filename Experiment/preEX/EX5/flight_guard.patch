@@ -1,0 +1,33 @@
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -28,6 +28,8 @@
+     observation_seconds = 180 if "--survey" in sys.argv and observe else 25
+     from sphere import Mount, GroundReference, hazard
+     from obstacle_map import Memory
++    from flight_guard import FlightGuard
++    sweep = FlightGuard(plan)
+     memory = Memory()
+     mount = None
+     if plan.route and not (inspect or observe or dry):
+@@ -365,8 +367,10 @@
+                 elif not armed:
+                     reference.reset()
+                     mount = None
+-                problem = ('等待静止地面多帧标定' if reference.mount is None else
+-                           map_check(0.))
++                problem = sweep.evaluate(memory,reference.mount)
++                if not problem:
++                    problem = ('等待静止地面多帧标定' if reference.mount is None else
++                               map_check(0.))
+                 if problem:
+                     if edge or gate.since is not None:
+                         raise RuntimeError('交接前球形检查失败 · '+problem)
+@@ -446,6 +450,8 @@
+                 action, args = plan.route[route.index]
+                 radius = args[2] if action=='move_to' else .8
+                 problem = map_check(tof-t0,radius)
++                if not problem and not route.stop.reason:
++                    problem = sweep.evaluate(memory,mount,route.index,controller.phase)
+                 ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref,problem=problem)
+             if height_log is not None:
+                 try:

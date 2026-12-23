@@ -1,0 +1,5 @@
+/livox/lidar 104 median_ms 100.0 max_ms 451.79
+/livox/imu 2093 median_ms 4.42 max_ms 1290.34
+/Odometry 95 median_ms 99.82 max_ms 124.42
+camera 355 median_ms 33.35 max_ms 53.61
+overlap_s 8.352

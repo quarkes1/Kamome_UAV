@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EX5 · 雷达避障实测</title>
+<style>
+*{box-sizing:border-box}body{background:#090c10;color:#e5edf4;font:15px system-ui;margin:0}main{max-width:930px;padding:clamp(15px,4vw,42px);margin:auto}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:10px}header{border-bottom:1px solid #313840;padding-bottom:14px;color:#97e4d3;font:600 13px monospace}
+h1{font-size:25px;margin:22px 0 6px}h2{font-size:16px;margin:0}p,small{color:#abb8c6;line-height:1.65}p{margin:8px 0 20px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}article,section{background:#11171e;border:1px solid #293441;padding:18px;border-radius:12px}section{margin-top:16px}
+b{display:block;font:500 34px monospace;margin:14px 0 6px}i{font:500 13px system-ui;color:#99d9fa;font-style:normal}
+.hit i,.hit b{color:#ffad80}.hit{border-color:#ff955e;background:#2d1c17}section .row{border-top:1px solid #293441;flex-wrap:wrap;padding:11px 6px}section small{display:block;width:100%}
+#error{color:#ffd096;font-size:18px}#meta{font:12px monospace;color:#b8c6d0}footer{color:#a7b5bf;font-size:13px;margin-top:18px} @media(max-width:540px){.grid{grid-template-columns:1fr}article,section{padding:13px}b{font-size:28px}header{flex-wrap:wrap}}
+</style><main><header>EX5 &nbsp; / &nbsp; 只读地面实测<span id="meta"></span></header>
+<h1>雷达可见障碍</h1><p>保护半径 0.80 m，距离按可能的机体中心取下界。历史格另含 4.3 cm 余量。</p>
+<div id="error">正在连接</div><div id="results" hidden><div class="grid">
+<article id="live"><div class="row"><h2>实时回波</h2><i></i></div><b></b><small></small></article>
+<article id="history"><div class="row"><h2>累计地图</h2><i></i></div><b></b><small></small></article></div>
+<section><h2>平地过滤</h2><p id="floor"></p><small id="raw"></small></section>
+<section><h2>模拟航段 · 不驱动飞机</h2><p>从当前位置上升 0.8 m，分别向四个方向平移 0.8 m。含栅格及姿态余量。</p><div id="legs"></div></section></div>
+<footer>只检查雷达已观测的区域。未命中不代表净空，请勿据此解锁。</footer></main>
+<script>
+const el=id=>document.getElementById(id)
+function fail(msg){el('error').textContent=msg;el('results').hidden=true;el('meta').textContent=''}
+function display(f){
+ if(f.error)return fail(f.error)
+ el('error').textContent='';el('results').hidden=false
+ el('meta').textContent=f.received.slice(11)+' · '+f.frames+' 帧 · '+f.cells+' 格'
+ for(const id of ['live','history']){
+  const a=el(id),v=f[id];a.classList.toggle('hit',!!v?.hit)
+  if(!v){a.querySelector('i').textContent='无非地面点';a.querySelector('b').textContent='—';a.querySelector('small').textContent='';continue}
+  a.querySelector('i').textContent=v.hit?'触发':'未命中'
+  a.querySelector('b').textContent=v.distance.toFixed(3)+' m'
+  a.querySelector('small').textContent=v.fru.map((x,j)=>(x>=0?'前右上':'后左下')[j]+' '+Math.abs(x).toFixed(2)).join(' · ')+' m'
+ }
+ const g=f.floor
+ el('floor').textContent=g?'初始雷达坐标系下方 '+(-g.level*100).toFixed(1)+' cm · '+g.support+' 个稳定格。仅在这些格内过滤 ±2.5 cm 的回波，本帧过滤 '+g.points+' 点，累计地图过滤 '+g.cells+' 格。':'没有稳定的地面高度，保留全部回波。'
+ const raw=v=>v.distance.toFixed(3)+' m'+(v.hit?'（触发）':'（未命中）')
+ el('raw').textContent=f.unfiltered?'过滤前　实时 '+raw(f.unfiltered.live)+'　地图 '+raw(f.unfiltered.history):''
+ el('legs').replaceChildren()
+ for(const [label,issue] of Object.entries({'上升':f.lift,...f.paths})){
+  const row=document.createElement('div');row.className='row'+(issue?' hit':'');row.textContent=label
+  const state=document.createElement('i');state.textContent=issue?'触发':'未命中';row.append(state)
+  if(issue){const note=document.createElement('small');note.textContent=issue;row.append(note)}
+  el('legs').append(row)
+ }
+}
+async function poll(){
+ try{display(await (await fetch('/data',{signal:AbortSignal.timeout(1200)})).json())}
+ catch{fail('数据连接中断')}
+ setTimeout(poll,200)
+}
+poll()
+</script></html>

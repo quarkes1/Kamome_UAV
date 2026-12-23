@@ -1,0 +1,23 @@
+f2a6843eddbb80ddd448c9ad0ee5a63a390a7def920c2b52d8332e91d6a60d17  ../Experiment/landmark/search/pattern.py
+test_flat_no_down_returns (__main__.FlatTests.test_flat_no_down_returns) ... ok
+test_horizontal (__main__.FlatTests.test_horizontal) ... ok
+test_timeout (__main__.FlatTests.test_timeout) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.494s
+
+OK
+test_angles (__main__.Tests.test_angles) ... ok
+test_boundary (__main__.Tests.test_boundary) ... ok
+test_good (__main__.Tests.test_good) ... ok
+test_lost (__main__.Tests.test_lost) ... ok
+test_patrol (__main__.Tests.test_patrol) ... ok
+test_reacquire (__main__.Tests.test_reacquire) ... ok
+test_repeated_loss_budget (__main__.Tests.test_repeated_loss_budget) ... ok
+test_timeout (__main__.Tests.test_timeout) ... ok
+test_unsafe (__main__.Tests.test_unsafe) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.713s
+
+OK

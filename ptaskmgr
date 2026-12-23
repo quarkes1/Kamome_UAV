@@ -29,8 +29,19 @@ if args.sitl or args.lio_sitl:
     os.environ['LINK_CASE']='kmgr'
     os.execvp('bash',['bash',str(root/'config/rc-ground-interlock/run-gazebo.sh'),str(args.file.resolve())])
 if args.model:
+    if plan.route:
+        try:
+            import numpy
+        except ImportError:
+            runtime = root/'.venv-px4/bin/python'
+            if not runtime.is_file() or Path(sys.executable) == runtime:
+                p.error('航线模型需要 NumPy，请准备 .venv-px4')
+            os.execv(runtime, [str(runtime), *sys.argv])
     import json
-    print(json.dumps(simulate(plan)))
+    try:
+        print(json.dumps(simulate(plan)))
+    except ValueError as exc:
+        p.error(str(exc))
     sys.exit()
 if not args.y and (not sys.stdin.isatty() or input('实物电机可能转动！拆除全部桨叶、固定机架、电调先断电并备好独立断电。输入 PROPS OFF 确认：') != 'PROPS OFF'):
     sys.exit('已取消')

@@ -1,35 +1,57 @@
-/* KAMOME 任务命令清单
- * 以下五项能力已在 EX4 起降流程中通过实机验证。
- * Taskmgr 只执行 .kmgr 函数调用脚本。以下是基本起降顺序。
- * EX5 航段可插入首次保持与降落之间。
- * 实机验收样例为 0.8m、3s，参数范围表示软件允许值。
+/* KAMOME .kmgr 命令参考 · 2026-12-23
+ * 签名与当前 taskmgr/kmgr.py 对齐。参数名用于说明；脚本填写具体值。
+ * 文件使用 UTF-8，最多 4096 字节。支持 // 和块注释。
+ * 顺序为 lidar_init、takeoff、hold、可选航段、land、wait_for_lock。
+ * 可选航段最多 24 条，航段中的 hold 累计最多 60s。
+ * 距离和时长最多两位小数，航向最多两位小数。单位紧随数字。
+ * 基础起降已通过实机验收。扩展航段的验收状态见 Experiment/README.md。
  */
 
 lidar_init();
-/* 初始化激光雷达数据链路，检查点云和 IMU 数据连续性。
- * 不执行避障。
- */
+/* 声明任务初始化。Taskmgr 启动雷达和 FAST-LIO2，等待定位和地面联锁。 */
 
 takeoff(height);
-/* 起飞至相对起飞点的目标高度。
- * @height 高度，单位 m，范围 0.4m 至 1.5m，例如 0.8m。
- */
+/* @height 0.4m 至 1.5m，相对起飞点。 */
 
 hold(duration);
-/* 在目标高度稳定 0.5s 后开始计时，偏离稳定条件时重新计时。
- * @duration 连续悬停时间，单位 s，范围 1s 至 60s，例如 3s。
+/* @duration 1s 至 60s。
+ * 首次保持在高度和垂速稳定 0.5s 后开始，偏离时重新计时。
+ * 航段内保持当前目标，等待位置稳定。含升降的任务同时检查高度和垂速。
  */
 
-move_to(forward, right);
-/* 相对起飞点的前、右坐标，各为 -1m 至 1m。无避障。 */
+move_to(forward, right, stop_distance);
+/* @forward、@right 各为 -1m 至 1m，相对起飞点和初始航向，前、右为正。
+ * @stop_distance 可省略，默认 0.8m。解析范围为 0.11m 至 99.99m。
+ * 水平走廊触发时在当前位置结束本航段，继续剩余任务。
+ */
 
 yaw_to(angle);
-/* 相对起飞航向的角度，范围 -180deg 至 180deg。 */
+/* @angle -180deg 至 180deg，相对初始航向，向右为正。 */
+
+altitude_to(height, stop_distance);
+/* @height 0.4m 至 1.6m，相对起飞点。
+ * @stop_distance 可省略，默认 0.8m。解析范围为 0.11m 至 99.99m。
+ * 上升受阻时取消剩余航段并请求降落。下降受阻时保持并等待净空或接管。
+ */
+
+orbit_front(turns, stop_distance);
+/* @turns 1 或 2，绕前方检测到的目标。
+ * @stop_distance 可省略，默认 0.8m。解析范围为 0.11m 至 99.99m。
+ * 只能出现一次，须为 land 前最后一个航段，不能与 move_to 混用。
+ * 实机绕行暂停，详见 Experiment/preEX/EX6/README.md。
+ */
+
+landmark_search(flat_site);
+/* 地标任务固定使用 takeoff(0.8m)、hold、altitude_to(1.45m)、
+ * hold、landmark_search、land、wait_for_lock，前置 lidar_init。
+ * 巡航 60s，主动搜索累计最多 30s。确认地标后对准，下降至约 0.60m 交接。
+ * 已确认整片搜索区可原地降落时可填写 flat_site，超时稳定后原地降落。
+ * landmark_search() 在搜索超时时保持位置并等待人工接管。
+ * 已部署并实测巡航、锁定、重捕和视觉下降。自动降落交接和上锁待实机验收。
+ */
 
 land();
-/* 请求飞控自动降落。落地和上锁确认由 wait_for_lock 完成。
- */
+/* 请求 PX4 自主降落。 */
 
 wait_for_lock();
-/* 等待飞控确认落地并自动上锁，超时报错。此命令不会强制上锁。
- */
+/* 等待 PX4 确认落地和自动上锁。实飞解释器等待上限为 30s。 */

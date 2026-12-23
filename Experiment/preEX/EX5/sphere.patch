@@ -1,0 +1,183 @@
+--- a/taskmgr/flight.py
++++ b/taskmgr/flight.py
+@@ -26,6 +26,15 @@
+ 
+ def run(plan, inspect=False, observe=False, dry=False):
+     observation_seconds = 180 if "--survey" in sys.argv and observe else 25
++    from sphere import Mount, hazard, GroundReference
++    mount = None
++    if plan.route and not (inspect or observe or dry):
++        import json
++        path = Path(__file__).resolve().parents[1]/'config'/'ex5-mount.json'
++        mount = Mount(0.,0.,None,.30)
++        if path.is_file():
++            mount = Mount(**json.loads(path.read_text()))
++    reference = GroundReference(mount) if mount else None
+     rclpy.init()
+     node = rclpy.create_node('kamome_flight')
+     data, seen, stamps = {}, {}, {}
+@@ -244,6 +253,8 @@
+                 if controller or edge:
+                     raise RuntimeError('任务数据断流 '+str(missing))
+                 gate.reset()
++                if reference:
++                    reference.reset()
+                 baseline.clear()
+                 origin=None
+                 reason='等待 '+','.join(missing)
+@@ -309,12 +320,35 @@
+                 if inspect:
+                     reason += f' · ToF {tof:.2f} m · points={count} front={front} · flags={flags}'
+                 gate.reset()
++                if reference:
++                    reference.reset()
+                 baseline.clear()
+                 origin=None
+                 continue
+             if inspect or observe:
+                 reason=f'无运动指令 · 雷达 {count} 点 · ToF {tof:.2f} m'
+                 continue
++            if plan.route and not dry and not controller:
++                if (not armed and on_ground and not sa and not sd and mode==2 and channels[2]<1100
++                        and math.hypot(pos.vx,pos.vy,pos.vz)<.08
++                        and math.hypot(att.rollspeed,att.pitchspeed,att.yawspeed)<.08):
++                    sec,ns = stamps['cloud']
++                    first = reference.mount is None
++                    mount = reference.observe(sec+ns*1e-9, data['points'], (up[0],-up[1],up[2]))
++                    if first and mount:
++                        print(f'地面标定 光心高度 {mount.ground_height:.3f} m',flush=True)
++                elif not armed:
++                    reference.reset()
++                    mount = None
++                problem = ('等待静止地面多帧标定' if reference.mount is None else
++                           hazard(data['points'], mount, (up[0],-up[1],up[2]), 0., 0.))
++                if problem:
++                    if edge or gate.since is not None:
++                        raise RuntimeError('交接前球形检查失败 · '+problem)
++                    gate.reset()
++                    baseline.clear()
++                    reason='禁止起飞 · '+problem
++                    continue
+             if not controller and not edge:
+                 if not armed and on_ground and not sa and not sd and mode==2 and channels[2]<1100:
+                     if last_cloud != stamps['cloud']:
+@@ -366,6 +400,7 @@
+                         print(f'点云记录启动失败 {exc}',flush=True)
+                 if plan.route:
+                     route = Route(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
++                    lidar_zero = data['lio'][2]
+                 t0=sum(baseline)/len(baseline)
+                 ground()
+                 continue
+@@ -382,9 +417,12 @@
+                 raise RuntimeError('未观察到离地，结束目标流')
+             if (not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65) or abs(origin[2]-pos.z-(tof-t0))>.35:
+                 raise RuntimeError('位置偏离')
+-            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz)
++            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,stopped=bool(route and route.stop.reason))
+             if route:
+-                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref)
++                action, args = plan.route[route.index]
++                radius = args[2] if action=='move_to' else .8
++                problem = hazard(data['points'], mount, (up[0],-up[1],up[2]), data['lio'][2]-lidar_zero, tof-t0, radius)
++                ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],tof-t0,ref,problem=problem)
+             if height_log is not None:
+                 try:
+                     height_log.write(f'{now:.6f},{controller.phase},{plan.height},'
+@@ -397,6 +435,8 @@
+                     height_log.close()
+                     height_log = None
+             reason=f'{controller.phase} · {controller.h:.2f} m · {count} 点'
++            if route and route.stop.reason:
++                reason = '球形保护 · '+route.stop.reason+' · 需人工接管'
+             if controller.phase=='land':
+                 land()
+                 landing=now
+--- a/taskmgr/route.py
++++ b/taskmgr/route.py
+@@ -5,17 +5,6 @@
+ 
+ def wrap(angle):
+     return math.atan2(math.sin(angle), math.cos(angle))
+-
+-
+-def clearance(points, bearing):
+-    # MID-360 axes to body FRD: forward = -X, right = Y.
+-    import numpy as np
+-    x, y, z = points
+-    f = -x * math.cos(bearing) + y * math.sin(bearing)
+-    side = x * math.sin(bearing) + y * math.cos(bearing)
+-    r = np.hypot(x, y)
+-    hits = r[(f > 0) & (abs(side) < .48) & (abs(z) < .45) & (r > .10) & np.isfinite(r)]
+-    return float(np.partition(hits, 2)[2]) if len(hits) >= 3 else math.inf
+ 
+ 
+ class Route:
+@@ -28,19 +17,25 @@
+         self.start = self.stable = None
+         self.log = log
+         self.bias = 0.
++        from sphere import Stop
++        self.stop = Stop()
+ 
+     @property
+     def target(self):
+         p = self.origin + self.xy * self.rotation
+         return p.real, p.imag, wrap(self.initial + self.yaw)
+ 
+-    def update(self, now, controller, pos, yaw, points, tof, ref):
++    def update(self, now, controller, pos, yaw, points, tof, ref, *, problem="缺少球形检测结果"):
+         dt = now - self.last
+         self.last = now
+         p = (complex(*pos)-self.origin) / self.rotation
+         heading = wrap(yaw-self.initial)
+         if not all(map(math.isfinite, (*pos, yaw, tof))) or abs(p-self.xy) > .65 or abs(p) > 1.8:
+             raise ValueError('航迹偏离或定位无效')
++        if self.stop.reason is None and problem:
++            self.stop_height = controller.h
++        if self.stop.check(self, pos, yaw, problem):
++            return self.stop_height
+         # Compensate slow barometric drift on a flat floor. Vertical keeps checking both sensors.
+         self.bias += min(.08*dt, max(-.08*dt, .15*(controller.h-tof-self.bias)))
+         if controller.phase == 'route':
+@@ -63,16 +58,10 @@
+             forward, right, stop_distance = value
+             dest = complex(forward, right)
+             delta = dest-p
+-            gap = clearance(points, cmath.phase(delta)-heading) if abs(delta) > .06 else math.inf
+-            if gap < stop_distance:
+-                reason = f'blocked={gap:.3f} threshold={stop_distance:.2f}'
+-                self.xy = p
+-                done = True
+-            else:
+-                step = dest-self.xy
+-                if abs(step):
+-                    self.xy += step * min(1., .25*dt/abs(step))
+-                done = abs(delta) < .06 and abs(self.xy-dest) < .001
++            step = dest-self.xy
++            if abs(step):
++                self.xy += step * min(1., .25*dt/abs(step))
++            done = abs(delta) < .06 and abs(self.xy-dest) < .001
+         elif name == 'yaw_to':
+             self.yaw = wrap(self.yaw + max(-.7*dt, min(.7*dt, wrap(value-self.yaw))))
+             done = abs(wrap(value-heading)) < .055 and abs(wrap(value-self.yaw)) < .001
+--- a/taskmgr/kmgr.py
++++ b/taskmgr/kmgr.py
+@@ -156,7 +156,7 @@
+         self.stable = self.hold = None
+         self.phase = 'takeoff'
+ 
+-    def step(self, now, local_up, tof, acceleration, *, velocity_up):
++    def step(self, now, local_up, tof, acceleration, *, velocity_up, stopped=False):
+         dt = now-self.last
+         if not 0 < dt <= .45 or not all(map(math.isfinite, (local_up, tof, acceleration, velocity_up))):
+             raise ValueError('采样超时或非有限数据')
+@@ -164,6 +164,8 @@
+             raise ValueError('测距不一致或超出垂直包线')
+         self.last = now
+         self.h, self.v = local_up, velocity_up
++        if stopped:
++            return self.h
+         if self.phase == "route":
+             return self.plan.height
+         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:

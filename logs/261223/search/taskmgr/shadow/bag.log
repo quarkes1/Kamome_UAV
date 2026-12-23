@@ -1,0 +1,15 @@
+stdin is not a terminal device. Keyboard handling disabled.[INFO] [1798008703.720971043] [rosbag2_recorder]: Press SPACE for pausing/resuming
+[INFO] [1798008703.720985411] [rosbag2_recorder]: Event publisher thread: Started
+[INFO] [1798008703.739362512] [rosbag2_recorder]: Starting recording to '/home/nvidia/uav/logs/261223/search/probe-1798008700947141524/lidar'
+[INFO] [1798008703.742774577] [rosbag2_recorder]: Listening for topics...
+[INFO] [1798008703.743001619] [rosbag2_recorder]: Recording...
+[INFO] [1798008703.742805777] [rosbag2_recorder]: Topics discovery started.
+[INFO] [1798008703.816717706] [rosbag2_recorder]: Subscribed to topic '/Odometry'
+[INFO] [1798008705.483596453] [rosbag2_recorder]: Subscribed to topic '/livox/imu'
+[INFO] [1798008705.489620926] [rosbag2_recorder]: Subscribed to topic '/livox/lidar'
+[INFO] [1798008705.489756896] [rosbag2_recorder]: All requested topics are subscribed. Stopping discovery...
+[INFO] [1798008705.489797792] [rosbag2_recorder]: Topics discovery stopped.
+[INFO] [1798008811.101261172] [rosbag2_recorder]: Pausing recording.
+[INFO] [1798008811.102530667] [rosbag2_cpp]: Writing remaining messages from cache to the bag. It may take a while
+[INFO] [1798008811.113158376] [rosbag2_recorder]: Recording stopped
+[INFO] [1798008811.116018427] [rosbag2_recorder]: Event publisher thread: Exited

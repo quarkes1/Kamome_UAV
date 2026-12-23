@@ -66,7 +66,7 @@ class Tests(unittest.TestCase):
             self.assertTrue(t.update(6.2, True, True, True, True, True))
 
     def test_vertical(self):
-        for args in [(1,0,0,0),(.1,0,1,0),(.1,0,0,float('nan'))]:
+        for args in [(1,0,0,0),(.1,0,1,7),(.1,0,0,float('nan'))]:
             with self.assertRaises(ValueError):
                 Vertical(Plan(.8,3),0).step(*args, velocity_up=0.)
         for p in (Plan(.4,1),Plan(.8,3),Plan(1.5,60)):
@@ -74,6 +74,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(r['stages'],['lidar_init','takeoff','hold','land','wait_for_lock'])
             self.assertFalse(r['armed'])
             self.assertAlmostEqual(r['peak_m'],p.height,delta=.05)
+
+    def test_tof_is_telemetry_only(self):
+        baseline = Vertical(Plan(.8, 3), 0.)
+        degraded = Vertical(Plan(.8, 3), 0.)
+        for index in range(1, 61):
+            now = index * .05
+            up = min(.8, now*.35)
+            reference = baseline.step(now, up, up, 0., velocity_up=0., lio_up=up)
+            tof = float('nan') if index % 2 else 2.3
+            self.assertEqual(reference, degraded.step(now, up, tof, 0., velocity_up=0., lio_up=up))
+        with self.assertRaises(ValueError):
+            degraded.step(3.05, .8, .8, 0., velocity_up=0., lio_up=.4)
 
     def test_cloud(self):
         a=np.arange(360)*np.pi/180
@@ -141,13 +153,13 @@ class Tests(unittest.TestCase):
             c.step(i*.05,.58,.89,0.,velocity_up=0.)
         self.assertIsNone(c.hold)
 
-    def test_tof_assists_without_resetting_hold(self):
+    def test_tof_does_not_reset_hold(self):
         c = Vertical(Plan(.8, 3), 0)
         for i in range(1, 75):
             c.step(i*.05, .8, .68 if i % 2 else .92, 0., velocity_up=0.)
         self.assertEqual(c.phase, 'land')
-        with self.assertRaises(ValueError):
-            c.step(3.75, .8, 1.2, 0., velocity_up=0.)
+        c.step(3.75, .8, 1.2, 0., velocity_up=0.)
+        self.assertEqual(c.phase, 'land')
         d = Vertical(Plan(.8, 3), 0)
         for i in range(1, 21):
             d.step(i*.05, .8, .8, 0., velocity_up=.15)

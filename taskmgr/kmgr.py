@@ -10,6 +10,15 @@ class Plan:
     seconds: float
     route: tuple = ()
 
+    @property
+    def height_only(self):
+        return (any(name == 'altitude_to' for name, _ in self.route)
+                and all(name in ('hold', 'altitude_to') for name, _ in self.route))
+
+    @property
+    def landmark(self):
+        return bool(self.route and self.route[-1][0] == 'landmark_search')
+
 
 def _no_args(text):
     if text:
@@ -41,16 +50,36 @@ def _signed(text, unit, limit):
     return sign * _quantity(value, unit, 0, limit)
 
 
-def move_to(forward, right):
-    return (_signed(forward, 'm', 1), _signed(right, 'm', 1))
+def move_to(forward, right, stop_distance='0.8m'):
+    # The point filter excludes returns at or below 10 cm.
+    return (_signed(forward, 'm', 1), _signed(right, 'm', 1),
+            _quantity(stop_distance, 'm', .11, 99.99))
+
+
+def altitude_to(height, stop_distance='0.8m'):
+    return _quantity(height, 'm', .4, 1.6), _quantity(stop_distance, 'm', .11, 99.99)
+
+
+def orbit_front(turns, stop_distance='0.8m'):
+    if turns not in ('1', '2'):
+        raise ValueError('绕行圈数应为 1 或 2')
+    return int(turns), _quantity(stop_distance, 'm', .11, 99.99)
 
 
 def yaw_to(angle):
     return _signed(angle, 'deg', 180)
 
 
-_COMMANDS = {'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
-             'move_to': move_to, 'yaw_to': yaw_to, 'land': _no_args, 'wait_for_lock': _no_args}
+def landmark_search(site):
+    if site not in ('', 'flat_site'):
+        raise ValueError('仅接受 flat_site 或空参数')
+    return site == 'flat_site'
+
+
+_COMMANDS = {'altitude_to': altitude_to, 'orbit_front': orbit_front, 'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
+             'move_to': move_to, 'yaw_to': yaw_to, 'landmark_search': landmark_search,
+             'land': _no_args, 'wait_for_lock': _no_args}
+_ARITY = {'move_to': (2,3), 'altitude_to': (1,2), 'orbit_front': (1,2)}
 _COMMENTS = re.compile(r'//[^\r\n]*|/\*.*?\*/', re.S)
 _CALL = re.compile(r'([a-z_][a-z_0-9]*)\s*\(([^();]*)\)\s*;')
 
@@ -77,7 +106,7 @@ def parse(source):
             raise ValueError(f'第 {line} 行指令或分号错误')
         name = call[1]
         args = [a.strip() for a in call[2].split(',')]
-        if len(args) != (2 if name == 'move_to' else 1):
+        if len(args) not in _ARITY.get(name, (1,)):
             raise ValueError(f'第 {line} 行参数数量错误')
         try:
             calls.append((name, _COMMANDS[name](*args)))
@@ -86,11 +115,18 @@ def parse(source):
         pos = call.end()
     names = [name for name, _ in calls]
     if (names[:3] != ['lidar_init','takeoff','hold'] or names[-2:] != ['land','wait_for_lock']
-            or any(n not in ('move_to','yaw_to','hold') for n in names[3:-2])):
+            or any(n not in ('move_to','yaw_to','hold','altitude_to','orbit_front','landmark_search') for n in names[3:-2])):
         raise ValueError('需要初始化、起飞、保持、可选航段、降落和上锁确认')
     route = tuple(calls[3:-2])
     if len(route) > 24 or sum(v for n,v in route if n == 'hold') > 60:
         raise ValueError('航段过多或累计停留超限')
+    if 'orbit_front' in names:
+        if names.count('orbit_front') != 1 or names[-3] != 'orbit_front' or 'move_to' in names:
+            raise ValueError('绕行必须从起点开始，完成后直接降落')
+    if 'landmark_search' in names and (
+            names[3:-2] != ['altitude_to', 'hold', 'landmark_search']
+            or calls[1][1] != .8 or route[0][1] != (1.45, .8)):
+        raise ValueError('地标搜索要求从起点起飞至 0.8 m、保持、升至 1.45 m、保持，再搜索和降落')
     return Plan(calls[1][1], calls[2][1], route)
 
 
@@ -146,27 +182,32 @@ class Trigger:
 
 
 class Vertical:
-    """PX4 vertical feedback with an independent ToF consistency check."""
+    """PX4 vertical feedback with bounded LIO height correction."""
     def __init__(self, plan, start):
         self.plan = plan
         self.start = self.last = start
-        self.h = self.v = 0.
+        self.h = self.v = self.lio_bias = 0.
         self.stable = self.hold = None
         self.phase = 'takeoff'
 
-    def step(self, now, local_up, tof, acceleration, *, velocity_up):
+    def step(self, now, local_up, tof, acceleration, *, velocity_up, lio_up=None):
         dt = now-self.last
-        if not 0 < dt <= .45 or not all(map(math.isfinite, (local_up, tof, acceleration, velocity_up))):
+        if not 0 < dt <= .45 or not all(map(math.isfinite, (local_up, acceleration, velocity_up))):
             raise ValueError('采样超时或非有限数据')
-        if abs(local_up-tof) > .35 or abs(acceleration) > 6 or not -.2 <= tof <= 1.85:
-            raise ValueError('测距不一致或超出垂直包线')
+        height = local_up if lio_up is None else lio_up
+        if (not math.isfinite(height) or not -.2 <= height <= 1.85
+                or abs(local_up-height) > .35 or abs(acceleration) > 6):
+            raise ValueError('PX4 与 LIO 高度不一致或超出垂直包线')
         self.last = now
         self.h, self.v = local_up, velocity_up
+        error = local_up-height-self.lio_bias
+        self.lio_bias += max(-.08*dt, min(.08*dt, error*min(1.,3*dt)))
+        self.h -= self.lio_bias
         if self.phase == "route":
             return self.plan.height
         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:
             raise ValueError('起飞或保持超时')
-        feedback = tof if self.plan.route else self.h
+        feedback = self.h
         if abs(feedback-self.plan.height) < .08 and abs(self.v) < .14:
             if self.stable is None:
                 self.stable = now
@@ -178,7 +219,7 @@ class Vertical:
             self.stable = self.hold = None
             self.phase = 'takeoff'
         target = min(self.plan.height, (now-self.start)*.35)
-        return target + max(-.12, min(.12, .35*(target-feedback)-.12*self.v))
+        return target + self.lio_bias + max(-.12, min(.12, .35*(target-feedback)-.12*self.v))
 
 
 def position_valid(flags):
