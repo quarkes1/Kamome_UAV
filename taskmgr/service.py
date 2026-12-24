@@ -105,12 +105,15 @@ class Manager:
             except OSError as exc:
                 self.log(f"无法监听 SA 恢复：{exc}")
 
-    def prepare(self):
+    def prepare(self, *, published=False):
         with self.lock:
             if self.proc or not MISSION.is_file():
                 return False
             try:
-                parse(MISSION.read_text())
+                plan = parse(MISSION.read_text())
+                if plan.qr_offset is not None and not published:
+                    self.log("二维码接续任务为单次试验，需重新发布")
+                    return False
                 return self.start("mission")
             except (ValueError, OSError) as exc:
                 self.error = str(exc)
@@ -122,7 +125,7 @@ class Manager:
             if self.proc:
                 raise ValueError("已有任务运行")
             digest = save_plan(raw)
-            return dict(sha256=digest, started=self.prepare(), profile=PROFILE)
+            return dict(sha256=digest, started=self.prepare(published=True), profile=PROFILE)
 
     def start(self, task):
         with self.lock:

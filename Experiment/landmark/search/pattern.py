@@ -26,14 +26,15 @@ def limit(z,step):
     return z*min(1,step/max(abs(z),1e-9))
 
 class Search:
-    def __init__(self):
+    def __init__(self, start=0j):
         self.phase='search'
         self.start=None
         self.since=None
         self.samples=[]
         self.target=None
-        self.xy=0j
+        self.xy=start
         self.yaw=0.
+        self.sweep=(start, *SWEEP[1:])
         self.height=1.45
         self.last=None
         self.last_seen=None
@@ -122,7 +123,7 @@ class Search:
                 self.yaw=yaw
                 enter('recover')
         if self.phase=='search':
-            self.xy=point(SWEEP,age,SEARCH_SECONDS)
+            self.xy+=limit(point(self.sweep,age,SEARCH_SECONDS)-self.xy,.25*dt)
         elif self.phase=='recover':
             if not below_clear:
                 enter('takeover')

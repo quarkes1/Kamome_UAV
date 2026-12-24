@@ -53,6 +53,14 @@ class Diagnostics(unittest.TestCase):
         self.assertIsNone(cam.observation(Pose(10.22,0j,0.,1.,True)))
         self.assertEqual(cam.observation_reason, 'stale_frame/duplicate')
 
+    def test_detector_switch_discards_old_observations(self):
+        cam = self.camera()
+        cam.samples = ((9.95, (1j, 0.), 'ok'),)
+        self.assertTrue(cam.ready(10.))
+        cam.select_detector(lambda frame, height: None)
+        self.assertFalse(cam.ready(10.))
+        self.assertIsNone(cam.observation(Pose(10.,0j,0.,1.,True)))
+
     def test_receive_reasons(self):
         for stamp,level,reason in [(9.8,True,'stale_pose'),(9.95,False,'tilt_capture'),
                                    (9.95,True,'no_detection')]:

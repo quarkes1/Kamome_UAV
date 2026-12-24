@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import hashlib
 from http.client import HTTPException
 import math
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 from urllib.request import urlopen
 
@@ -24,7 +24,9 @@ class Pose:
 
 
 class LiveCamera:
-    def __init__(self):
+    def __init__(self, detector=detect):
+        self.detector = detector
+        self.detector_lock = Lock()
         self.pose = None
         self.samples = ()
         self.last_skip = None
@@ -35,11 +37,22 @@ class LiveCamera:
         self.thread = Thread(target=self._receive, daemon=True)
         self.thread.start()
 
+    def select_detector(self, detector):
+        with self.detector_lock:
+            self.detector = detector
+            self.samples = ()
+            self.last_skip = None
+
     def _receive(self):
         previous = None
+        previous_detector = None
         while not self.stopped.is_set():
             stamp = time.monotonic()
             pose = self.pose
+            detector = self.detector
+            if previous_detector is not detector:
+                previous = None
+                previous_detector = detector
             try:
                 with urlopen('http://127.0.0.1:8766/snapshot.jpg', timeout=.25) as response:
                     raw = response.read(2_000_001)
@@ -63,12 +76,14 @@ class LiveCamera:
                 elif not pose.level:
                     reason = 'tilt_capture'
                 else:
-                    found = detect(frame[::-1, ::-1], pose.height)
+                    found = detector(frame[::-1, ::-1], pose.height)
                     reason = 'ok' if found else 'no_detection'
                     if found:
                         delta, angle = found
                         target = (pose.position + delta * cmath.exp(1j*pose.yaw), pose.yaw + angle)
-                self.samples = (*self.samples[-1:], (stamp, target, reason))
+                with self.detector_lock:
+                    if self.detector is detector:
+                        self.samples = (*self.samples[-1:], (stamp, target, reason))
             except (OSError, HTTPException, ValueError, cv.error):
                 self.last_skip = (stamp, 'error')
             finally:

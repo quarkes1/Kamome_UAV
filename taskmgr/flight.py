@@ -1,4 +1,5 @@
-"""Onboard supervisor. No ARM, forced disarm or mode-switch commands."""
+"""Onboard supervisor with firmware-gated second-leg arming."""
+import cmath
 import glob
 import math
 import os
@@ -9,6 +10,7 @@ import time
 from ev import ExternalVision
 from nav_msgs.msg import Odometry
 from kmgr import read_mission, Trigger, Vertical, position_valid
+from qr_cycle import COMMAND, QUERY, AUTHORIZE, REARM, GroundRestart
 
 os.environ['MAVLINK20']='1'
 from pymavlink import mavutil
@@ -80,7 +82,7 @@ def run(plan, inspect=False, observe=False, dry=False):
                 record('lio',(p.x,p.y,p.z))
                 if recorder and abs(stamp-stamps['cloud'][0]-stamps['cloud'][1]*1e-9)<.2:
                     position,yaw,roll,pitch = lio_pose(p,q)
-                    phase = 'land' if landing else controller.phase
+                    phase = 'land' if landing or restart else controller.phase
                     if phase == 'route':
                         phase = 'return' if route.orbit and route.orbit.returning else plan.route[route.index][0]
                     recorder.push(clock(),position,yaw,data['points'],phase,roll,pitch)
@@ -96,6 +98,22 @@ def run(plan, inspect=False, observe=False, dry=False):
     route = origin = controller = landing = edge = None
     reason = '等待数据'
     bench_done = False
+    qr_mission = plan.qr_offset is not None and not (inspect or observe or dry)
+    leg = 1
+    qr_ack = None
+    last_qr_request = -math.inf
+    restart = None
+    field_origin = None
+    field_yaw = None
+    touchdown = None
+    last_lio = None
+
+    def qr_command(action, now):
+        nonlocal qr_ack, last_qr_request
+        qr_ack = None
+        last_qr_request = now
+        c.mav.command_long_send(1,1,COMMAND,0,action,*([0.]*6))
+
     if dry:
         from bench_trace import BenchTrace, cancelled_before_ack
         trace = BenchTrace()
@@ -138,7 +156,12 @@ def run(plan, inspect=False, observe=False, dry=False):
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Experiment/landmark/search'))
                 from flat_route import FlatRoute
                 from live_camera import LiveCamera, Pose
-                camera = LiveCamera()
+                if qr_mission:
+                    from qr_marker import QRMarker
+                    from marker import detect as detect_t
+                    camera = LiveCamera(QRMarker())
+                else:
+                    camera = LiveCamera()
             try:
                 log_dir = Path.home() / '.local/state/kamome/voltage'
                 log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -164,6 +187,9 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if (x.get_srcSystem(),x.get_srcComponent())!=(1,1):
                     continue
                 key=x.get_type()
+                if (qr_mission and key=='COMMAND_ACK' and x.command==COMMAND
+                        and (x.target_system,x.target_component)==(c.source_system,c.source_component)):
+                    qr_ack=x.result
                 if ulog:
                     ulog.receive(x, key, clock())
                 if key == 'DISTANCE_SENSOR' and x.orientation!=25:
@@ -245,10 +271,69 @@ def run(plan, inspect=False, observe=False, dry=False):
                         print('台架结束，上锁复位已确认',flush=True)
                         return
                 continue
+            if restart is not None:
+                reason='第一段落地上锁，等待自动复飞'
+                rc=data.get('RC_CHANNELS')
+                b=data.get('BATTERY_STATUS')
+                pos=data.get('LOCAL_POSITION_NED')
+                allowed=(on_ground and all(fresh(k,age) for k,age in limits.items())
+                         and position_valid(data['ESTIMATOR_STATUS'].flags)
+                         and 22200<b.voltages[0]<26000 and rc.chancount>=9
+                         and all(800<getattr(rc,f'chan{i}_raw')<1100 for i in (3,6,7,9))
+                         and all(1900<getattr(rc,f'chan{i}_raw')<2200 for i in (5,8))
+                         and math.hypot(pos.x-touchdown[0],pos.y-touchdown[1])<.25
+                         and (not ulog or ulog.ready(now)))
+                if allowed and not armed and seen['lio']!=last_lio:
+                    last_lio=seen['lio']
+                    baseline.append(data['lio'][2])
+                    baseline=baseline[-12:]
+                stable_ground=len(baseline)==12 and max(baseline)-min(baseline)<.04
+                action=restart.update(now,allowed=allowed,armed=armed,offboard=mode==6,
+                                      baseline_ready=stable_ground)
+                if action=='abort' or (restart.requested_at is not None and qr_ack not in (None,m.MAV_RESULT_ACCEPTED)):
+                    raise RuntimeError('第二段复飞联锁或飞控确认失败')
+                if action in ('dwell','prime','request'):
+                    ground()
+                    if action=='request':
+                        print('停桨计时已满足，发送一次第二段解锁请求',flush=True)
+                        qr_command(REARM,now)
+                    continue
+                if qr_ack!=m.MAV_RESULT_ACCEPTED or not stable_ground:
+                    raise RuntimeError('第二段解锁后缺少飞控许可或有效高度基线')
+                leg=2
+                origin=(pos.x,pos.y,pos.z)
+                controller=Vertical(plan,now)
+                lio0=sum(baseline)/len(baseline)
+                att=data['ATTITUDE']
+                t0=(data['DISTANCE_SENSOR'].current_distance*.01*math.cos(att.roll)*math.cos(att.pitch)
+                    if fresh('DISTANCE_SENSOR',.45) else math.nan)
+                route=FlatRoute(plan,field_origin,field_yaw,now,lambda msg: print(msg,flush=True))
+                route.xy=(complex(*origin[:2])-route.origin)/route.rotation
+                route.yaw=math.remainder(data['ATTITUDE'].yaw-field_yaw,2*math.pi)
+                camera.select_detector(detect_t)
+                restart=None
+                landing=None
+                print('第二段 Offboard 与解锁已确认，切换 T 形搜索',flush=True)
+                ground()
+                continue
             if landing:
                 reason='等待落地自动上锁'
                 if fresh('HEARTBEAT',1.6) and on_ground and not armed:
                     print('落地上锁已确认',flush=True)
+                    if qr_mission:
+                        if getattr(getattr(route,'search',None),'landed_on',None)!='book':
+                            raise RuntimeError('本段未在已确认目标处交接，结束接续任务')
+                        if leg==1:
+                            if qr_ack!=m.MAV_RESULT_ACCEPTED or not fresh('LOCAL_POSITION_NED',.35):
+                                raise RuntimeError('第一段已安全落地，飞控未授予复飞许可')
+                            p=data['LOCAL_POSITION_NED']
+                            touchdown=(p.x,p.y)
+                            baseline.clear()
+                            last_lio=None
+                            restart=GroundRestart(now)
+                            landing=None
+                            print('第一段落地上锁，开始 2 秒停桨确认',flush=True)
+                            continue
                     return
                 if now-landing>30:
                     raise RuntimeError('落地上锁尚未确认')
@@ -308,6 +393,10 @@ def run(plan, inspect=False, observe=False, dry=False):
                               f' · 电池 ID {battery.id}')
             if not permit:
                 errors.append('遥控联锁')
+            if qr_mission and not controller and leg==1 and qr_ack!=m.MAV_RESULT_ACCEPTED:
+                if not armed and on_ground and now-last_qr_request>2.:
+                    qr_command(QUERY,now)
+                errors.append('等待支持自动复飞的 PX4 固件')
             if ulog and not controller and not ulog.ready(now):
                 errors.append(ulog.error or '等待 PX4 ULog 流')
             if camera and not controller and not camera.ready(now):
@@ -388,6 +477,9 @@ def run(plan, inspect=False, observe=False, dry=False):
                     route = route_type(plan, origin[:2], att.yaw, now, lambda msg: print(msg,flush=True))
                     if camera:
                         route.site_verified = plan.route[-1][1]
+                        if qr_mission:
+                            field_origin,field_yaw=origin[:2],att.yaw
+                            route.marker_offset=complex(*plan.qr_offset)
                 t0=tof
                 lio0=sum(baseline)/len(baseline)
                 ground()
@@ -446,6 +538,8 @@ def run(plan, inspect=False, observe=False, dry=False):
                     phase = '返航受阻，等待净空或人工接管' if route.orbit.paused else '沿弧返航'
             reason=f'{phase} · {controller.h:.2f} m · {count} 点'
             if controller.phase=='land':
+                if qr_mission and leg==1 and getattr(getattr(route,'search',None),'landed_on',None)=='book':
+                    qr_command(AUTHORIZE,now)
                 land()
                 landing=now
             else:

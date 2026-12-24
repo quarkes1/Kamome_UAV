@@ -9,6 +9,7 @@ class Plan:
     height: float
     seconds: float
     route: tuple = ()
+    qr_offset: tuple | None = None
 
     @property
     def height_only(self):
@@ -70,16 +71,20 @@ def yaw_to(angle):
     return _signed(angle, 'deg', 180)
 
 
+def qr_then_landmark(forward, right):
+    return _signed(forward, "m", 1), _signed(right, "m", 1)
+
+
 def landmark_search(site):
     if site not in ('', 'flat_site'):
         raise ValueError('仅接受 flat_site 或空参数')
     return site == 'flat_site'
 
 
-_COMMANDS = {'altitude_to': altitude_to, 'orbit_front': orbit_front, 'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
+_COMMANDS = {'qr_then_landmark': qr_then_landmark, 'altitude_to': altitude_to, 'orbit_front': orbit_front, 'lidar_init': _no_args, 'takeoff': takeoff, 'hold': hold,
              'move_to': move_to, 'yaw_to': yaw_to, 'landmark_search': landmark_search,
              'land': _no_args, 'wait_for_lock': _no_args}
-_ARITY = {'move_to': (2,3), 'altitude_to': (1,2), 'orbit_front': (1,2)}
+_ARITY = {'qr_then_landmark': (2,), 'move_to': (2,3), 'altitude_to': (1,2), 'orbit_front': (1,2)}
 _COMMENTS = re.compile(r'//[^\r\n]*|/\*.*?\*/', re.S)
 _CALL = re.compile(r'([a-z_][a-z_0-9]*)\s*\(([^();]*)\)\s*;')
 
@@ -113,6 +118,12 @@ def parse(source):
         except ValueError as exc:
             raise ValueError(f'第 {line} 行 {name} {exc}') from exc
         pos = call.end()
+    qr_offset = None
+    if any(name == 'qr_then_landmark' for name, _ in calls):
+        if len(calls) != 8 or calls[5][0] != 'qr_then_landmark':
+            raise ValueError('二维码接续任务要求固定的起飞、升高、搜索及降落序列')
+        qr_offset = calls[5][1]
+        calls[5] = ('landmark_search', False)
     names = [name for name, _ in calls]
     if (names[:3] != ['lidar_init','takeoff','hold'] or names[-2:] != ['land','wait_for_lock']
             or any(n not in ('move_to','yaw_to','hold','altitude_to','orbit_front','landmark_search') for n in names[3:-2])):
@@ -127,7 +138,7 @@ def parse(source):
             names[3:-2] != ['altitude_to', 'hold', 'landmark_search']
             or calls[1][1] != .8 or route[0][1] != (1.45, .8)):
         raise ValueError('地标搜索要求从起点起飞至 0.8 m、保持、升至 1.45 m、保持，再搜索和降落')
-    return Plan(calls[1][1], calls[2][1], route)
+    return Plan(calls[1][1], calls[2][1], route, qr_offset)
 
 
 def bench_check(plan):

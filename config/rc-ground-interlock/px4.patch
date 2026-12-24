@@ -1,8 +1,8 @@
 diff --git a/src/modules/commander/Commander.cpp b/src/modules/commander/Commander.cpp
-index 663223c..d1fe053 100644
+index 663223c..13907c6 100644
 --- a/src/modules/commander/Commander.cpp
 +++ b/src/modules/commander/Commander.cpp
-@@ -546,12 +546,144 @@ static constexpr const char *arm_disarm_reason_str(arm_disarm_reason_t calling_r
+@@ -546,12 +546,150 @@ static constexpr const char *arm_disarm_reason_str(arm_disarm_reason_t calling_r
  	return "";
  };
  
@@ -25,6 +25,12 @@ index 663223c..d1fe053 100644
 +	const bool released = valid && rc.channels[8] < -0.9f;
 +	const bool permit = valid && rc.channels[5] < -0.9f && rc.channels[6] < -0.9f;
 +	const bool sa_high = valid && rc.channels[4] > 0.9f;
++
++	if (!valid || !released || !permit || !sa_high || rc.channels[7] < 0.9f
++	    || rc.channels[2] >= -0.8f || _se_locked || _link_landing || _vehicle_status.failsafe) {
++		_qr_rearm_deadline = 0;
++	}
++
 +
 +	// Count receiver samples, never wall time spent replaying the last frame.
 +	if (!valid || rc.timestamp < _interlock_last_rc || rc.timestamp - _interlock_last_rc >= 300_ms) {
@@ -147,7 +153,7 @@ index 663223c..d1fe053 100644
  	if (_vehicle_status.calibration_enabled
  	    || _vehicle_status.rc_calibration_in_progress
  	    || _actuator_armed.in_esc_calibration_mode) {
-@@ -564,7 +696,7 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
+@@ -564,7 +702,7 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
  	}
  
  	// allow a grace period for re-arming: preflight checks don't need to pass during that time, for example for accidental in-air disarming
@@ -156,7 +162,7 @@ index 663223c..d1fe053 100644
  	    && ((_last_disarmed_timestamp != 0) && (hrt_elapsed_time(&_last_disarmed_timestamp) < 5_s))) {
  
  		run_preflight_checks = false;
-@@ -668,6 +800,16 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
+@@ -668,6 +806,16 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
  	_vehicle_status.latest_disarming_reason = (uint8_t)calling_reason;
  	_vehicle_status.takeoff_time = 0;
  
@@ -173,7 +179,54 @@ index 663223c..d1fe053 100644
  	_have_taken_off_since_arming = false;
  
  	_last_disarmed_timestamp = hrt_absolute_time();
-@@ -1361,7 +1503,7 @@ Commander::handle_command(const vehicle_command_s &cmd)
+@@ -945,6 +1093,46 @@ Commander::handle_command(const vehicle_command_s &cmd)
+ 		}
+ 		break;
+ 
++	case 31010: { // MAV_CMD_USER_1, reserved in this build for the QR leg transition.
++		cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
++		if (!_param_com_rc_gnd_ilk.get() || !cmd.from_external || cmd.source_system != 252
++		    || cmd.source_component != 191) {
++			break;
++		}
++		if (fabsf(cmd.param1 - 0.f) < .001f) { // Capability query, no outputs.
++			cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
++			break;
++		}
++		rc_channels_s rc{};
++		const bool permitted = _rc_channels_sub.copy(&rc) && !rc.signal_lost && rc.channel_count >= 9
++			&& rc.timestamp && hrt_elapsed_time(&rc.timestamp) < 300_ms
++			&& rc.channels[2] < -0.8f && rc.channels[4] > 0.9f && rc.channels[5] < -0.9f
++			&& rc.channels[6] < -0.9f && rc.channels[7] > 0.9f && rc.channels[8] < -0.9f
++			&& !_se_locked && !_link_landing && !_vehicle_status.failsafe
++			&& !_failsafe_flags.manual_control_signal_lost;
++		const bool offboard = _vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_OFFBOARD
++			&& !_failsafe_flags.offboard_control_signal_lost;
++		if (fabsf(cmd.param1 - 1.f) < .001f && permitted && offboard && isArmed() && !_vehicle_land_detected.landed
++		    && _vehicle_status.latest_arming_reason == (uint8_t)arm_disarm_reason_t::rc_switch) {
++			_qr_rearm_deadline = hrt_absolute_time() + 35_s;
++			cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
++		} else if (fabsf(cmd.param1 - 2.f) < .001f) {
++			const bool ticket = hrt_absolute_time() < _qr_rearm_deadline;
++			_qr_rearm_deadline = 0;
++			if (ticket && permitted && offboard && !isArmed() && _vehicle_land_detected.landed
++			    && _vehicle_status.latest_disarming_reason == (uint8_t)arm_disarm_reason_t::auto_disarm_land
++			    && _last_disarmed_timestamp && hrt_elapsed_time(&_last_disarmed_timestamp) >= 2_s) {
++				_interlock_arm_request = true;
++				const auto result = arm(arm_disarm_reason_t::command_external, true);
++				_interlock_arm_request = false;
++				if (result != TRANSITION_DENIED) {
++					cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
++				}
++			}
++		}
++		break;
++	}
++
+ 	case vehicle_command_s::VEHICLE_CMD_COMPONENT_ARM_DISARM: {
+ 
+ 			// Adhere to MAVLink specs, but base on knowledge that these fundamentally encode ints
+@@ -1361,7 +1549,7 @@ Commander::handle_command(const vehicle_command_s &cmd)
  
  				} else if ((int)(cmd.param7) == 1) {
  					/* do esc calibration */
@@ -182,7 +235,7 @@ index 663223c..d1fe053 100644
  						answer_command(cmd, vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED);
  
  						if (_safety.isButtonAvailable() && !_safety.isSafetyOff()) {
-@@ -1595,7 +1737,7 @@ void Commander::handleCommandsFromModeExecutors()
+@@ -1595,7 +1783,7 @@ void Commander::handleCommandsFromModeExecutors()
  
  unsigned Commander::handleCommandActuatorTest(const vehicle_command_s &cmd)
  {
@@ -191,7 +244,7 @@ index 663223c..d1fe053 100644
  		return vehicle_command_ack_s::VEHICLE_CMD_RESULT_DENIED;
  	}
  
-@@ -1840,6 +1982,8 @@ void Commander::run()
+@@ -1840,6 +2028,8 @@ void Commander::run()
  
  		_home_position.update(_param_com_home_en.get(), !isArmed() && _vehicle_land_detected.landed && !_mission_in_progress);
  
@@ -200,7 +253,7 @@ index 663223c..d1fe053 100644
  		handleAutoDisarm();
  
  		battery_status_check();
-@@ -1918,7 +2062,7 @@ void Commander::run()
+@@ -1918,7 +2108,7 @@ void Commander::run()
  		_actuator_armed.armed = isArmed();
  		_actuator_armed.prearmed = getPrearmState();
  		_actuator_armed.ready_to_arm = _vehicle_status.pre_flight_checks_pass || isArmed();
@@ -209,7 +262,7 @@ index 663223c..d1fe053 100644
  		// _actuator_armed.kill // action_request_s::ACTION_KILL
  		_actuator_armed.termination = (_vehicle_status.nav_state == _vehicle_status.NAVIGATION_STATE_TERMINATION);
  		// _actuator_armed.in_esc_calibration_mode // VEHICLE_CMD_PREFLIGHT_CALIBRATION
-@@ -2287,7 +2431,10 @@ void Commander::handleAutoDisarm()
+@@ -2287,7 +2477,10 @@ void Commander::handleAutoDisarm()
  			const bool auto_disarm_land_enabled = _param_com_disarm_land.get() > 0 && !_mission_in_progress
  							      && !_config_overrides.disable_auto_disarm;
  
@@ -221,7 +274,7 @@ index 663223c..d1fe053 100644
  				_auto_disarm_landed.set_hysteresis_time_from(false, _param_com_disarm_land.get() * 1_s);
  				_auto_disarm_landed.set_state_and_update(_vehicle_land_detected.landed, hrt_absolute_time());
  
-@@ -2344,6 +2491,7 @@ bool Commander::handleModeIntentionAndFailsafe()
+@@ -2344,6 +2537,7 @@ bool Commander::handleModeIntentionAndFailsafe()
  
  	FailsafeBase::State state{};
  	state.armed = isArmed();
@@ -230,7 +283,7 @@ index 663223c..d1fe053 100644
  	state.mission_finished = _mission_result_sub.get().finished;
  	state.user_intended_mode = _user_mode_intention.get();
 diff --git a/src/modules/commander/Commander.hpp b/src/modules/commander/Commander.hpp
-index e079d13..8cb03e5 100644
+index e079d13..87d2778 100644
 --- a/src/modules/commander/Commander.hpp
 +++ b/src/modules/commander/Commander.hpp
 @@ -70,6 +70,7 @@
@@ -249,7 +302,15 @@ index e079d13..8cb03e5 100644
  
  	void offboardControlCheck();
  
-@@ -288,7 +290,17 @@ private:
+@@ -253,6 +255,7 @@ private:
+ 
+ 	hrt_abstime _boot_timestamp{0};
+ 	hrt_abstime _last_disarmed_timestamp{0};
++	hrt_abstime _qr_rearm_deadline{0};
+ 	hrt_abstime _overload_start{0};		///< time when CPU overload started
+ 
+ #if !defined(CONFIG_ARCH_LEDS) && defined(BOARD_HAS_CONTROL_STATUS_LEDS)
+@@ -288,7 +291,17 @@ private:
  	vehicle_control_mode_s  _vehicle_control_mode{};
  	vtol_vehicle_status_s	_vtol_vehicle_status{};
  
@@ -267,7 +328,7 @@ index e079d13..8cb03e5 100644
  	uORB::Subscription					_action_request_sub{ORB_ID(action_request)};
  	uORB::Subscription					_cpuload_sub{ORB_ID(cpuload)};
  	uORB::Subscription					_iridiumsbd_status_sub{ORB_ID(iridiumsbd_status)};
-@@ -331,6 +343,8 @@ private:
+@@ -331,6 +344,8 @@ private:
  	DEFINE_PARAMETERS(
  		(ParamFloat<px4::params::COM_DISARM_LAND>)  _param_com_disarm_land,
  		(ParamFloat<px4::params::COM_DISARM_PRFLT>) _param_com_disarm_prflt,

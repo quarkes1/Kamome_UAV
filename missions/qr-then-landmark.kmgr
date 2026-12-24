@@ -1,0 +1,9 @@
+// Offset from QR centre to first landing centre, in initial forward/right axes.
+lidar_init();
+takeoff(0.8m);
+hold(3s);
+altitude_to(1.45m);
+hold(2s);
+qr_then_landmark(0m, 0m);
+land();
+wait_for_lock();

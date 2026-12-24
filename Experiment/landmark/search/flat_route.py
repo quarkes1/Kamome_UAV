@@ -14,6 +14,7 @@ class FlatRoute(Route):
         super().__init__(*args, **kwargs)
         self.radius_limit = max(self.radius_limit, math.hypot(SITE_HALF_LENGTH, SITE_HALF_WIDTH))
 
+    marker_offset = 0j
     observation = None
     observation_reason = 'unspecified'
     observation_age_s = None
@@ -25,7 +26,8 @@ class FlatRoute(Route):
         if self.plan.route[self.index][0] != 'landmark_search':
             return super().advance(now, dt, p, heading, points, controller, height_up)
         if not hasattr(self, 'search'):
-            self.search = Search()
+            self.search = Search(self.xy)
+            self.search.yaw = self.yaw
         s = self.search
         if s.phase == 'takeover':
             return
@@ -35,7 +37,11 @@ class FlatRoute(Route):
         flat = math.isfinite(height_up) and .30 < height_up <= 1.6
         previous = s.phase
         below_clear = valid and flat and (previous == "search" or math.isinf(vertical_gap(points, -1, height_up)))
-        s.update(now,p,heading,height_up,self.observation,path_clear=valid and flat,
+        obs = self.observation
+        if obs is not None and self.marker_offset:
+            stamp, delta, angle = obs
+            obs = (stamp, delta+self.marker_offset*cmath.exp(-1j*heading), angle)
+        s.update(now,p,heading,height_up,obs,path_clear=valid and flat,
                  site_clear=self.site_verified,below_clear=below_clear,
                  camera_stale=self.observation_reason.split("/", 1)[0] == "stale_frame")
         delta = s.xy-p

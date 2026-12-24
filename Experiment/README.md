@@ -17,3 +17,5 @@ Gazebo 验收通过后进入实机测试阶段，冻结版本和证据留在 [pr
 | [T 形地标](landmark/search/README.md) | 3.4 × 2.4 m 网场搜索、锁定和重捕、FAST-LIO2 定高、0.8 m 交接、定点降落和上锁。标准入口为 [landmark.kmgr](../missions/landmark.kmgr) | 独立量测落点与航向误差、最新版成功飞行的雷达相机联录、实机搜索超时分支 |
 
 EX1、EX2 的测试固件和恢复脚本仅适用于对应试验与备份。复现时先核对[复建环境](../docs/REBUILD.md)和[安全条件](../docs/SAFETY.md)，释放 Taskmgr 占用的飞控串口和雷达。
+
+下一轮方案见[二维码与 T 形地标两段起降](preEX/QR-T/README.md)。

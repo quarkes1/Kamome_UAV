@@ -43,3 +43,52 @@ class LandmarkScene:
                 self.target, self.yaw = search.xy, search.yaw
                 self.log(f'fallback hold at {self.target.real:.3f},{self.target.imag:.3f}')
         return self.previous
+
+
+class QRScene:
+    """Render a QR on the floor at a fixed world position."""
+    scenario = 'qr'
+    target = .89-.68j
+    yaw = 0.
+
+    def __init__(self, log):
+        import cv2 as cv
+        from qr_marker import QRMarker
+        self.log = log
+        self.marker = QRMarker()
+        self.code = cv.QRCodeEncoder_create().encode('KAMOME-SITL-QR')
+        self.previous = None
+
+    def inputs(self, route, now, position, yaw, height, points):
+        import cv2 as cv
+        import numpy as np
+        route.cloud_stamp=now
+        frame=np.full((540,960,3),140,dtype=np.uint8)
+        delta=(self.target-position)*cmath.exp(-1j*yaw)
+        scale=584/(height+.1326)
+        u=479.5+(delta.imag-.0024)*scale
+        v=269.5-(delta.real-.0808)*scale
+        width=.26*scale
+        height_px=width
+        if 0<u-width<960-width and 0<v-height_px<540-height_px:
+            src=np.float32([[0,0],[self.code.shape[1]-1,0],
+                            [self.code.shape[1]-1,self.code.shape[0]-1],[0,self.code.shape[0]-1]])
+            half=width/2
+            centre=np.array([u,v])
+            theta=-yaw
+            r=np.array([[math.cos(theta),-math.sin(theta)],[math.sin(theta),math.cos(theta)]])
+            corners=np.array([[-half,-half],[half,-half],[half,half],[-half,half]])@r.T+centre
+            matrix=cv.getPerspectiveTransform(src,corners.astype(np.float32))
+            rendered=cv.warpPerspective(self.code,matrix,(960,540),
+                                       flags=cv.INTER_NEAREST,borderValue=140)
+            frame[:]=rendered[:,:,None]
+        hit=self.marker(frame,height)
+        route.observation=(now,*hit) if hit else None
+        return points
+
+    def phase(self, route, now):
+        search=getattr(route,'search',None)
+        if search and search.phase!=self.previous:
+            self.previous=search.phase
+            self.log(f'QR search {search.phase} elapsed={now-search.start:.3f} result={search.landed_on}')
+        return self.previous
