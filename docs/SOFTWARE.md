@@ -62,7 +62,13 @@ tar cf - taskmgr | ssh -i "$JETSON_SSH_KEY" "$JETSON_HOST" 'cd ~/uav && tar xmf 
 2. 以 EX3 验证调度。保持动力断开，先启动 MID-360 驱动，确认点云和 IMU 时间戳连续，再启动 FAST-LIO2。记录静止漂移、已知距离移动误差、回到起点的误差、输出频率、延迟与资源占用。此阶段不向 PX4 注入定位或发送控制目标。
 3. 中断雷达数据，检查 Taskmgr 能报告定位失效。停止任务后确认相关进程退出。EX4 已验证静态融合，仍需核对已知位移、真实动态定位和人工接管。
 
+地标搜索与定点降落的日常入口是 [landmark.kmgr](../missions/landmark.kmgr)。当前组合已完成实机搜索、重捕和落地上锁，其验收范围见[实机记录](../logs/261224/search/success-e450/README.md)。本机校验与发布方式见[任务说明](../missions/README.md#已验收入口)。
+
 ### 任务日志
+
+2026-12-24 起，垂直包线拒收的控制帧在 Taskmgr 日志中以 `VERTICAL phase=` 标识，正常高度 CSV 仍只写通过检查的帧。历史版本的 `trip=delta` 表示 PX4 与 LIO 相对高度差绝对值超过 0.35 m，`height` 表示 LIO 高度非有限或超出 −0.2 至 1.85 m，`accel` 表示竖直加速度绝对值超过 6 m/s²。多项同时触发用 `+` 连接。`t` 是 Jetson 单调秒，`diff_m` 为 PX4 减 LIO，`bias_m` 为上一有效帧的修正量。以首次异常及对应阶段为准，退出时的 traceback 可能重复同一条异常。
+
+地标任务进入重捕时，同一条阶段切换事件给出 `vision`、`camera`、`age_ms` 和修正高度 `h_m`。无切换时，持续拒收的诊断最多每秒一条。详见[地标诊断](../Experiment/landmark/search/README.md#降落诊断)。
 
 `./kamome watch` 显示实时状态和最近一轮飞行阶段时刻。Jetson 日志目录为 `~/.local/state/kamome/height/` 和 `~/.local/state/kamome/voltage/`。每个任务按启动时间和 PID 分文件。定高记录 PX4 与 LIO 相对高度、修正高度、垂速、ToF 和计时。电压记录带飞控模式、任务阶段、四路 PWM 和 PWM 样本年龄。用 `sudo journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -o short-iso-precise` 对照事件。
 
@@ -110,7 +116,7 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 
 ## 后续实验的高度输入
 
-当前 Jetson Taskmgr 沿用定高实验的高度反馈。PX4 提供本地高度和垂速，FAST-LIO2 提供相对起飞高度和限速偏差修正。PX4 与 LIO 高度差超过 0.35 m 时退出自动控制。ToF 保留原始值、相对值与数据年龄供回读，缺测或跳变不影响任务判定。历史冻结实验包保留各轮的原始实现。
+当前 Jetson Taskmgr 以 FAST-LIO2 相对起飞高度作为任务反馈。PX4 本地高度用于换算设定点，PX4 垂速用于短时起飞及定高稳定判据。保留 LIO 新鲜度、跳变和高度包线保护。两路高度差用于日志诊断。ToF 保留原始值、相对值与数据年龄供回读，缺测或跳变不影响任务判定。历史冻结实验包保留各轮的原始实现。
 
 ## K230 下视 USB 图像
 
@@ -308,3 +314,11 @@ PYTHONPATH="$PWD:$PYTHONPATH" ../.venv/bin/python ../temp/adaptive.B6cXuVjb/veri
 ```
 
 输出包含有效样本、拟合窗数、通过窗数、ToF 波动、平面截距、支持方向、残差、内点比例和耗时。传感器采样成功并不表示通过飞行检查。参见 [EX5](../Experiment/preEX/EX5/README.md)。
+
+### FAST-LIO2 高度融合候选
+
+[台架参数](../config/nxtpx4-v2-lio-height.params) 用于 PX4 1.17。现有 MAVLink ODOMETRY 已传 FAST-LIO2 的垂直位置。`EKF2_EV_CTRL=3` 启用水平和垂直位置融合，`EKF2_HGT_REF=3` 选择外部视觉为高度参考，保留气压辅助。备份实机参数后，在拆桨台架应用并重启飞控。核对 ULog 的 `cs_ev_hgt`、高度创新及重置计数，用独立量测核对高度，再检查 LIO 中断与恢复时的高度连续性。融合后 PX4 高度与 LIO 共用观测，0.35 m 一致性检查无法检测两路共同漂移。候选参数尚待实机台架验证。
+
+### Jetson 任务日志保留
+
+用户级定时器每分钟检查项目 logs 目录及 Taskmgr 的 height、voltage、maps。按实际占用计算，超过 20 GB 时按文件修改时间从最早开始释放至少 5 GB，必要时多清以回到 20 GB 内。完整文件删除可能多于 5 GB。当前打开和两分钟内写过的文件跳过，硬链接只计一次。调试每轮开启联录并核验 READY，起飞前检查视频、雷达和 ULog 文件确实写入。

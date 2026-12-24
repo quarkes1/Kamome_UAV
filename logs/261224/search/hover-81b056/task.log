@@ -1,0 +1,175 @@
+启动后 1724.4s  启动 mission 81b056209245479984165b0491640d6b PID 125102
+启动后 1727.0s  数据就绪
+启动后 1727.0s  等待数据 · landed=1 · PX4 -0.08,0.38 yaw=-1.585 · ToF=16cm · SA/SD 999/999
+[INFO] [1798094339.331766155] [livox_lidar_publisher]: Livox Ros Driver2 Version: 1.2.6
+[INFO] [1798094339.332553253] [livox_lidar_publisher]: Data Source is raw lidar.
+[INFO] [1798094339.332602022] [livox_lidar_publisher]: Config file : /home/nvidia/uav/config/mid360.json
+LdsLidar *GetInstance
+config lidar type: 8
+successfully parse base config, counts: 1
+[INFO] [1798094339.335053399] [livox_lidar_publisher]: Init lds lidar success!
+启动后 1727.8s  等待 BATTERY_STATUS,cloud,imu,lio · mode=2 · 已解锁 · landed=1 · PX4 -0.08,0.38 yaw=-1.585 · flags=165 · ToF=16cm · SA/SD 2000/999
+[INFO] [1798094339.494861980] [laser_mapping]: p_pre->lidar_type 1
+Multi thread started
+~~~~/home/nvidia/uav/lio_ws/src/fast_lio/ file opened
+[INFO] [1798094339.514759374] [laser_mapping]: Node init finished.
+启动后 1728.6s  等待 cloud,imu,lio · mode=2 · 已解锁 · landed=1 · PX4 -0.08,0.38 yaw=-1.585 · flags=165 · ToF=16cm · SA/SD 2000/999
+GetFreeIndex key:livox_lidar_335653056.
+Init queue, real query size:16.
+Lidar[0] storage queue size: 10
+set pcl data type, handle: 335653056, data type: 1
+set scan pattern, handle: 335653056, scan pattern: 0
+begin to change work mode to 'Normal', handle: 335653056
+successfully set data type, handle: 335653056, set_bit: 2
+successfully set pattern mode, handle: 335653056, set_bit: 0
+successfully set lidar attitude, ip: 192.168.1.20
+successfully change work mode, handle: 335653056
+successfully enable Livox Lidar imu, ip: 192.168.1.20
+[INFO] [1798094342.336469317] [livox_lidar_publisher]: livox/imu publish use imu format
+[INFO] [1798094342.344585393] [livox_lidar_publisher]: livox/lidar publish use livox custom format
+[WARN] [1798094342.383684736] [laser_mapping]: No point, skip this scan!
+IMU Initial Done
+[WARN] [1798094342.393707660] [laser_mapping]: No point, skip this scan!
+[INFO] [1798094342.407730812] [laser_mapping]: Initialize the map kdtree
+启动后 1730.9s  等待 lio · mode=2 · 已解锁 · landed=1 · PX4 -0.08,0.38 yaw=-1.585 · flags=165 · ToF=16cm · SA/SD 2000/999
+启动后 1732.4s  禁止起飞 · 定位无效 / 等待 PX4 ULog 流 · mode=2 · 已解锁 · landed=1 · LIO -0.01,0.00,-0.02 · PX4 -0.08,0.38 yaw=-1.585 · flags=165 · ToF=16cm · SA/SD 2000/999
+启动后 1747.9s  ULog 已开始 /home/nvidia/uav/logs/261224/search/diag-141439/px4-1798094338439836479.ulg
+启动后 1748.5s  等待人工档、上锁、低油门和稳定地面 · mode=2 · 已上锁 · landed=1 · LIO -0.02,-0.00,-0.04 · PX4 -0.01,-0.02 yaw=-1.586 · flags=431 · ToF=16cm · SA/SD 999/999
+启动后 1749.3s  等待 SA 人工解锁 · mode=2 · 已上锁 · landed=1 · LIO -0.02,-0.00,-0.04 · PX4 -0.01,-0.02 yaw=-1.586 · flags=431 · ToF=16cm · SA/SD 999/999
+启动后 1750.1s  预发送零速度 · mode=2 · 已解锁 · landed=1 · LIO -0.02,-0.00,-0.04 · PX4 -0.01,-0.02 yaw=-1.586 · flags=431 · ToF=16cm · SA/SD 2000/999
+启动后 1752.4s  允许 SD 低→高 · mode=2 · 已解锁 · landed=1 · LIO -0.02,-0.00,-0.04 · PX4 -0.01,-0.01 yaw=-1.586 · flags=431 · ToF=16cm · SA/SD 2000/999
+启动后 1755.5s  takeoff · -0.00 m · 19934 点 · mode=6 · 已解锁 · landed=1 · LIO -0.02,-0.00,-0.04 · PX4 -0.01,-0.02 yaw=-1.586 · flags=431 · ToF=16cm · SA/SD 2000/2000
+启动后 1762.4s  hold · 0.75 m · 19958 点 · mode=6 · 已解锁 · landed=2 · LIO 0.11,0.08,0.72 · PX4 0.07,0.08 yaw=-1.589 · flags=303 · ToF=96cm · SA/SD 2000/2000
+启动后 1765.3s  begin 0 altitude_to (1.45, 0.8) at=-0.010,-0.010
+启动后 1765.5s  altitude_to · 0.82 m · 19963 点 · mode=6 · 已解锁 · landed=2 · LIO 0.00,-0.02,0.78 · PX4 -0.03,-0.01 yaw=-1.585 · flags=303 · ToF=102cm · SA/SD 2000/2000
+启动后 1769.7s  end 0 altitude_to ok at=-0.048,0.009 yaw=0.4
+启动后 1769.7s  begin 1 hold 2.0 at=-0.047,0.009
+启动后 1770.1s  hold · 1.47 m · 19142 点 · mode=6 · 已解锁 · landed=2 · LIO 0.05,0.02,1.44 · PX4 0.00,0.03 yaw=-1.583 · flags=303 · ToF=164cm · SA/SD 2000/2000
+启动后 1771.7s  end 1 hold ok at=-0.040,0.037 yaw=0.1
+启动后 1771.8s  1771.790 search vision=no_observation camera=stale_frame age_ms=156.90 h_m=1.489
+启动后 1772.3s  1772.306 search -> align target=None search=0.566s
+启动后 1772.4s  地标任务 align · 1.49 m · 18861 点 · mode=6 · 已解锁 · landed=2 · LIO 0.04,0.06,1.44 · PX4 0.04,0.02 yaw=-1.582 · flags=303 · ToF=164cm · SA/SD 2000/2000
+启动后 1776.6s  1776.631 align -> recover target=None search=0.566s vision=no_observation camera=stale_frame age_ms=170.46 h_m=1.461
+启动后 1777.1s  地标任务 recover · 1.47 m · 19005 点 · mode=6 · 已解锁 · landed=2 · LIO 0.14,-0.37,1.43 · PX4 -0.38,0.12 yaw=-1.210 · flags=303 · ToF=163cm · SA/SD 2000/2000
+启动后 1777.2s  1777.156 recover -> align target=None search=1.090s
+启动后 1777.8s  地标任务 align · 1.49 m · 18929 点 · mode=6 · 已解锁 · landed=2 · LIO 0.19,-0.38,1.45 · PX4 -0.39,0.19 yaw=-1.139 · flags=303 · ToF=166cm · SA/SD 2000/2000
+启动后 1779.3s  1779.319 align -> recover target=None search=1.090s vision=no_observation camera=stale_frame age_ms=155.33 h_m=1.489
+启动后 1779.4s  地标任务 recover · 1.49 m · 18953 点 · mode=6 · 已解锁 · landed=2 · LIO 0.22,-0.38,1.45 · PX4 -0.40,0.20 yaw=-0.753 · flags=303 · ToF=168cm · SA/SD 2000/2000
+启动后 1779.8s  1779.839 recover -> align target=None search=1.610s
+启动后 1780.1s  地标任务 align · 1.52 m · 18747 点 · mode=6 · 已解锁 · landed=2 · LIO 0.23,-0.35,1.48 · PX4 -0.37,0.23 yaw=-0.743 · flags=303 · ToF=171cm · SA/SD 2000/2000
+启动后 1781.5s  1781.495 align -> recover target=None search=1.610s vision=no_observation camera=stale_frame age_ms=151.21 h_m=1.528
+启动后 1781.7s  地标任务 recover · 1.53 m · 18680 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.39,1.50 · PX4 -0.43,0.21 yaw=-0.399 · flags=303 · ToF=173cm · SA/SD 2000/2000
+启动后 1782.0s  1782.004 recover -> align target=None search=2.119s
+启动后 1782.5s  地标任务 align · 1.55 m · 18407 点 · mode=6 · 已解锁 · landed=2 · LIO 0.17,-0.44,1.51 · PX4 -0.47,0.15 yaw=-0.378 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1782.9s  1782.891 align -> recover target=None search=2.119s vision=no_observation camera=stale_frame age_ms=160.21 h_m=1.549
+启动后 1783.2s  地标任务 recover · 1.55 m · 18564 点 · mode=6 · 已解锁 · landed=2 · LIO 0.12,-0.44,1.50 · PX4 -0.46,0.11 yaw=-0.282 · flags=303 · ToF=171cm · SA/SD 2000/2000
+启动后 1783.4s  1783.402 recover -> align target=None search=2.629s
+启动后 1784.0s  地标任务 align · 1.55 m · 18578 点 · mode=6 · 已解锁 · landed=2 · LIO 0.12,-0.42,1.49 · PX4 -0.46,0.10 yaw=-0.225 · flags=303 · ToF=170cm · SA/SD 2000/2000
+启动后 1787.1s  1787.114 align -> recover target=None search=2.629s vision=no_observation camera=stale_frame age_ms=153.16 h_m=1.519
+启动后 1787.6s  1787.631 recover -> align target=None search=3.147s
+启动后 1790.7s  1790.668 align -> recover target=None search=3.147s vision=no_observation camera=stale_frame age_ms=156.44 h_m=1.550
+启动后 1791.0s  地标任务 recover · 1.56 m · 18443 点 · mode=6 · 已解锁 · landed=2 · LIO 0.27,-0.46,1.52 · PX4 -0.46,0.23 yaw=1.224 · flags=303 · ToF=174cm · SA/SD 2000/2000
+启动后 1791.2s  1791.232 recover -> align target=None search=3.711s
+启动后 1791.7s  1791.695 align -> recover target=None search=3.711s vision=no_observation camera=stale_frame age_ms=153.73 h_m=1.568
+启动后 1792.2s  1792.206 recover -> align target=None search=4.222s
+启动后 1792.5s  地标任务 align · 1.57 m · 18353 点 · mode=6 · 已解锁 · landed=2 · LIO 0.16,-0.45,1.53 · PX4 -0.47,0.14 yaw=1.293 · flags=303 · ToF=173cm · SA/SD 2000/2000
+启动后 1795.0s  1794.992 align -> recover target=None search=4.222s vision=no_observation camera=stale_frame age_ms=150.14 h_m=1.548
+启动后 1795.5s  1795.506 recover -> align target=None search=4.736s
+启动后 1799.6s  1799.575 align -> recover target=None search=4.736s vision=no_observation camera=stale_frame age_ms=151.46 h_m=1.567
+启动后 1800.1s  1800.098 recover -> align target=None search=5.258s
+启动后 1801.1s  1801.075 align -> recover target=None search=5.258s vision=no_observation camera=stale_frame age_ms=169.78 h_m=1.553
+启动后 1801.6s  1801.591 recover -> align target=None search=5.775s
+启动后 1804.9s  1804.929 align -> descend target=None search=5.775s
+启动后 1805.7s  地标任务 descend · 1.55 m · 18660 点 · mode=6 · 已解锁 · landed=2 · LIO 0.21,-0.39,1.51 · PX4 -0.41,0.18 yaw=1.590 · flags=303 · ToF=171cm · SA/SD 2000/2000
+启动后 1807.1s  1807.095 descend -> recover target=None search=5.775s vision=no_observation camera=stale_frame age_ms=150.95 h_m=1.510
+启动后 1807.2s  地标任务 recover · 1.51 m · 18776 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.42,1.47 · PX4 -0.45,0.22 yaw=1.595 · flags=303 · ToF=166cm · SA/SD 2000/2000
+启动后 1807.6s  1807.609 recover -> align target=None search=6.289s
+启动后 1808.0s  地标任务 align · 1.51 m · 18737 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.46,1.48 · PX4 -0.47,0.22 yaw=1.592 · flags=303 · ToF=169cm · SA/SD 2000/2000
+启动后 1809.5s  1809.502 align -> descend target=None search=6.289s
+启动后 1810.3s  地标任务 descend · 1.54 m · 18703 点 · mode=6 · 已解锁 · landed=2 · LIO 0.26,-0.41,1.51 · PX4 -0.43,0.24 yaw=1.589 · flags=303 · ToF=170cm · SA/SD 2000/2000
+启动后 1810.4s  1810.437 descend -> recover target=None search=6.289s vision=no_observation camera=stale_frame age_ms=161.42 h_m=1.540
+启动后 1810.9s  1810.948 recover -> align target=None search=6.800s
+启动后 1811.1s  地标任务 align · 1.55 m · 18653 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.45,1.51 · PX4 -0.46,0.22 yaw=1.588 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1812.0s  1811.974 align -> recover target=None search=6.800s vision=no_observation camera=stale_frame age_ms=156.31 h_m=1.550
+启动后 1812.5s  1812.491 recover -> align target=None search=7.317s
+启动后 1816.4s  1816.389 align -> recover target=None search=7.317s vision=no_observation camera=stale_frame age_ms=159.80 h_m=1.554
+启动后 1816.4s  地标任务 recover · 1.55 m · 18491 点 · mode=6 · 已解锁 · landed=2 · LIO 0.24,-0.42,1.52 · PX4 -0.43,0.21 yaw=1.594 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1816.9s  1816.903 recover -> align target=None search=7.831s
+启动后 1817.2s  1817.170 align -> recover target=None search=7.831s vision=no_observation camera=stale_frame age_ms=163.13 h_m=1.553
+启动后 1817.7s  1817.687 recover -> align target=None search=8.347s
+启动后 1817.9s  1817.945 align -> recover target=None search=8.347s vision=no_observation camera=stale_frame age_ms=152.21 h_m=1.552
+启动后 1818.5s  1818.517 recover -> align target=None search=8.919s
+启动后 1818.6s  1818.576 align -> recover target=None search=8.919s vision=no_observation camera=stale_frame age_ms=159.15 h_m=1.553
+启动后 1819.1s  1819.089 recover -> align target=None search=9.432s
+启动后 1819.6s  地标任务 align · 1.56 m · 18553 点 · mode=6 · 已解锁 · landed=2 · LIO 0.22,-0.47,1.52 · PX4 -0.47,0.19 yaw=1.576 · flags=303 · ToF=173cm · SA/SD 2000/2000
+启动后 1821.5s  1821.451 align -> recover target=None search=9.432s vision=no_observation camera=stale_frame age_ms=169.52 h_m=1.555
+启动后 1821.9s  地标任务 recover · 1.56 m · 18448 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.31,1.52 · PX4 -0.33,0.21 yaw=1.568 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1822.0s  1821.968 recover -> align target=None search=9.950s
+启动后 1822.6s  地标任务 align · 1.55 m · 18507 点 · mode=6 · 已解锁 · landed=2 · LIO 0.26,-0.35,1.52 · PX4 -0.35,0.23 yaw=1.566 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1824.2s  1824.179 align -> descend target=None search=9.950s
+启动后 1824.9s  地标任务 descend · 1.56 m · 18457 点 · mode=6 · 已解锁 · landed=2 · LIO 0.23,-0.45,1.52 · PX4 -0.45,0.20 yaw=1.575 · flags=303 · ToF=172cm · SA/SD 2000/2000
+启动后 1830.5s  1830.537 descend -> recover target=None search=9.950s vision=no_observation camera=stale_frame age_ms=159.41 h_m=1.434
+启动后 1831.0s  1831.000 recover -> align target=None search=10.413s
+启动后 1831.1s  地标任务 align · 1.43 m · 19483 点 · mode=6 · 已解锁 · landed=2 · LIO 0.17,-0.32,1.38 · PX4 -0.33,0.14 yaw=1.553 · flags=303 · ToF=159cm · SA/SD 2000/2000
+启动后 1831.2s  1831.204 align -> recover target=None search=10.413s vision=no_observation camera=stale_frame age_ms=158.88 h_m=1.428
+启动后 1831.7s  1831.716 recover -> align target=None search=10.925s
+启动后 1833.3s  1833.264 align -> recover target=None search=10.925s vision=no_observation camera=stale_frame age_ms=170.06 h_m=1.462
+启动后 1833.4s  地标任务 recover · 1.46 m · 19177 点 · mode=6 · 已解锁 · landed=2 · LIO 0.21,-0.31,1.43 · PX4 -0.31,0.18 yaw=1.572 · flags=303 · ToF=162cm · SA/SD 2000/2000
+启动后 1833.8s  1833.779 recover -> align target=None search=11.441s
+启动后 1834.2s  地标任务 align · 1.48 m · 19035 点 · mode=6 · 已解锁 · landed=2 · LIO 0.27,-0.34,1.45 · PX4 -0.33,0.23 yaw=1.580 · flags=303 · ToF=163cm · SA/SD 2000/2000
+启动后 1838.3s  1838.305 align -> recover target=None search=11.441s vision=no_observation camera=stale_frame age_ms=159.93 h_m=1.471
+启动后 1838.8s  地标任务 recover · 1.47 m · 19212 点 · mode=6 · 已解锁 · landed=2 · LIO 0.24,-0.45,1.43 · PX4 -0.45,0.20 yaw=1.552 · flags=303 · ToF=162cm · SA/SD 2000/2000
+启动后 1838.8s  1838.816 recover -> align target=None search=11.952s
+启动后 1839.6s  地标任务 align · 1.48 m · 18996 点 · mode=6 · 已解锁 · landed=2 · LIO 0.23,-0.45,1.44 · PX4 -0.43,0.21 yaw=1.567 · flags=303 · ToF=162cm · SA/SD 2000/2000
+启动后 1840.8s  1840.780 align -> descend target=None search=11.952s
+启动后 1841.1s  地标任务 descend · 1.49 m · 19005 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.44,1.45 · PX4 -0.46,0.22 yaw=1.563 · flags=303 · ToF=164cm · SA/SD 2000/2000
+启动后 1850.3s  1850.316 descend -> recover target=None search=11.952s vision=no_observation camera=stale_frame age_ms=150.55 h_m=1.315
+启动后 1850.4s  地标任务 recover · 1.31 m · 19901 点 · mode=6 · 已解锁 · landed=2 · LIO 0.22,-0.34,1.27 · PX4 -0.35,0.20 yaw=1.586 · flags=303 · ToF=149cm · SA/SD 2000/2000
+启动后 1850.8s  1850.834 recover -> align target=None search=12.470s
+启动后 1851.2s  地标任务 align · 1.31 m · 20009 点 · mode=6 · 已解锁 · landed=2 · LIO 0.24,-0.33,1.28 · PX4 -0.34,0.22 yaw=1.597 · flags=303 · ToF=149cm · SA/SD 2000/2000
+启动后 1852.6s  1852.630 align -> recover target=None search=12.470s vision=no_observation camera=stale_frame age_ms=156.76 h_m=1.329
+启动后 1852.7s  地标任务 recover · 1.33 m · 19798 点 · mode=6 · 已解锁 · landed=2 · LIO 0.26,-0.36,1.29 · PX4 -0.36,0.22 yaw=1.574 · flags=303 · ToF=150cm · SA/SD 2000/2000
+启动后 1853.1s  1853.139 recover -> align target=None search=12.979s
+启动后 1853.5s  地标任务 align · 1.33 m · 19885 点 · mode=6 · 已解锁 · landed=2 · LIO 0.26,-0.44,1.30 · PX4 -0.42,0.23 yaw=1.567 · flags=303 · ToF=149cm · SA/SD 2000/2000
+启动后 1855.5s  1855.505 align -> recover target=None search=12.979s vision=no_observation camera=stale_frame age_ms=168.43 h_m=1.337
+启动后 1855.8s  地标任务 recover · 1.34 m · 19883 点 · mode=6 · 已解锁 · landed=2 · LIO 0.21,-0.38,1.30 · PX4 -0.38,0.18 yaw=1.561 · flags=303 · ToF=150cm · SA/SD 2000/2000
+启动后 1856.1s  1856.066 recover -> align target=None search=13.539s
+启动后 1856.6s  地标任务 align · 1.35 m · 19954 点 · mode=6 · 已解锁 · landed=2 · LIO 0.16,-0.38,1.31 · PX4 -0.38,0.13 yaw=1.575 · flags=303 · ToF=153cm · SA/SD 2000/2000
+启动后 1858.5s  1858.530 align -> recover target=None search=13.539s vision=no_observation camera=stale_frame age_ms=152.58 h_m=1.335
+启动后 1858.9s  地标任务 recover · 1.32 m · 19905 点 · mode=6 · 已解锁 · landed=2 · LIO 0.24,-0.44,1.28 · PX4 -0.42,0.20 yaw=1.584 · flags=303 · ToF=147cm · SA/SD 2000/2000
+启动后 1859.0s  1859.043 recover -> align target=None search=14.053s
+启动后 1859.7s  地标任务 align · 1.33 m · 19993 点 · mode=6 · 已解锁 · landed=2 · LIO 0.25,-0.43,1.29 · PX4 -0.43,0.21 yaw=1.594 · flags=303 · ToF=149cm · SA/SD 2000/2000
+启动后 1860.1s  1860.119 align -> descend target=None search=14.053s
+启动后 1860.4s  地标任务 descend · 1.34 m · 20016 点 · mode=6 · 已解锁 · landed=2 · LIO 0.26,-0.42,1.29 · PX4 -0.41,0.23 yaw=1.574 · flags=303 · ToF=149cm · SA/SD 2000/2000
+启动后 1864.2s  1864.233 descend -> recover target=None search=14.053s vision=no_observation camera=stale_frame age_ms=160.34 h_m=1.198
+启动后 1864.3s  地标任务 recover · 1.20 m · 19964 点 · mode=6 · 已解锁 · landed=2 · LIO 0.28,-0.47,1.16 · PX4 -0.46,0.25 yaw=1.566 · flags=303 · ToF=137cm · SA/SD 2000/2000
+启动后 1864.7s  1864.742 recover -> align target=None search=14.562s
+启动后 1865.1s  地标任务 align · 1.19 m · 19959 点 · mode=6 · 已解锁 · landed=2 · LIO 0.29,-0.53,1.16 · PX4 -0.52,0.25 yaw=1.551 · flags=303 · ToF=139cm · SA/SD 2000/2000
+启动后 1872.3s  1872.289 align -> recover target=None search=14.562s vision=no_observation camera=stale_frame age_ms=150.71 h_m=1.199
+启动后 1872.7s  地标任务 recover · 1.20 m · 20062 点 · mode=6 · 已解锁 · landed=2 · LIO 0.18,-0.42,1.16 · PX4 -0.42,0.15 yaw=1.569 · flags=303 · ToF=137cm · SA/SD 2000/2000
+启动后 1872.8s  1872.749 recover -> align target=None search=15.022s
+启动后 1873.0s  1872.955 align -> recover target=None search=15.022s vision=no_observation camera=stale_frame age_ms=153.27 h_m=1.198
+启动后 1873.4s  1873.417 recover -> align target=None search=15.483s
+启动后 1873.5s  地标任务 align · 1.20 m · 20052 点 · mode=6 · 已解锁 · landed=2 · LIO 0.22,-0.50,1.16 · PX4 -0.49,0.18 yaw=1.588 · flags=303 · ToF=136cm · SA/SD 2000/2000
+启动后 1874.3s  1874.340 align -> recover target=None search=15.483s vision=no_observation camera=stale_frame age_ms=152.11 h_m=1.199
+启动后 1874.9s  1874.857 recover -> align target=None search=16.000s
+启动后 1875.1s  1875.063 align -> recover target=None search=16.000s vision=no_observation camera=stale_frame age_ms=157.92 h_m=1.183
+启动后 1875.6s  1875.580 recover -> align target=None search=16.517s
+启动后 1881.6s  1881.592 align -> recover target=None search=16.517s vision=no_observation camera=stale_frame age_ms=150.72 h_m=1.191
+启动后 1882.0s  地标任务 recover · 1.19 m · 19966 点 · mode=6 · 已解锁 · landed=2 · LIO 0.23,-0.50,1.13 · PX4 -0.49,0.19 yaw=1.562 · flags=303 · ToF=137cm · SA/SD 2000/2000
+启动后 1882.1s  1882.106 recover -> align target=None search=17.032s
+启动后 1882.8s  地标任务 align · 1.17 m · 20149 点 · mode=6 · 已解锁 · landed=2 · LIO 0.27,-0.53,1.12 · PX4 -0.51,0.21 yaw=1.552 · flags=303 · ToF=136cm · SA/SD 2000/2000
+启动后 1885.1s  1885.106 align -> recover target=None search=17.032s vision=no_observation camera=stale_frame age_ms=154.54 h_m=1.162
+启动后 1885.6s  1885.569 recover -> align target=None search=17.495s
+启动后 1886.1s  VERTICAL phase=align PX4 与 LIO 高度不一致或超出垂直包线 trip=delta t=1886.132286 px4_m=1.491401672 lio_m=1.140871141 diff_m=0.350530531 az_mps2=-0.098765 vz_up_mps=0.003986 bias_m=0.343160
+启动后 1886.1s  ULog 已结束 /home/nvidia/uav/logs/261224/search/diag-141439/px4-1798094338439836479.ulg · 丢失 MAVLink 分片 7
+Traceback (most recent call last):
+  File "/home/nvidia/uav/taskmgr/flight.py", line 489, in <module>
+    run(plan,args.inspect,args.observe,args.dry)
+  File "/home/nvidia/uav/taskmgr/flight.py", line 410, in run
+    ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,lio_up=lio_up)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/nvidia/uav/taskmgr/kmgr.py", line 205, in step
+    raise ValueError(
+ValueError: PX4 与 LIO 高度不一致或超出垂直包线 trip=delta t=1886.132286 px4_m=1.491401672 lio_m=1.140871141 diff_m=0.350530531 az_mps2=-0.098765 vz_up_mps=0.003986 bias_m=0.343160
+启动后 1886.9s  mission 进程退出 1

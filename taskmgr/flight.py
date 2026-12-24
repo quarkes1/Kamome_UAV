@@ -406,7 +406,13 @@ def run(plan, inspect=False, observe=False, dry=False):
             if not route and math.hypot(pos.x-origin[0],pos.y-origin[1])>.65:
                 raise RuntimeError('位置偏离')
             lio_up = data['lio'][2]-lio0
-            ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,lio_up=lio_up)
+            try:
+                ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,lio_up=lio_up)
+            except ValueError as exc:
+                # Capture the rejected tick before cleanup can obscure the exception.
+                search = getattr(route, 'search', None)
+                print(f'VERTICAL phase={search.phase if search else controller.phase} {exc}', flush=True)
+                raise
             if route:
                 if camera:
                     pose = Pose(now, complex(pos.x, pos.y), att.yaw, controller.h,
@@ -414,6 +420,8 @@ def run(plan, inspect=False, observe=False, dry=False):
                     camera.pose = pose
                     route.cloud_stamp = seen['cloud']
                     route.observation = camera.observation(pose)
+                    route.observation_reason = camera.observation_reason
+                    route.observation_age_s = camera.observation_age_s
                 ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],controller.h,ref)
             if height_log is not None:
                 try:

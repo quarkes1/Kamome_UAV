@@ -85,7 +85,7 @@ class Tests(unittest.TestCase):
             tof = float('nan') if index % 2 else 2.3
             self.assertEqual(reference, degraded.step(now, up, tof, 0., velocity_up=0., lio_up=up))
         with self.assertRaises(ValueError):
-            degraded.step(3.05, .8, .8, 0., velocity_up=0., lio_up=.4)
+            degraded.step(3.05, .8, .8, 0., velocity_up=0., lio_up=float("nan"))
 
     def test_cloud(self):
         a=np.arange(360)*np.pi/180

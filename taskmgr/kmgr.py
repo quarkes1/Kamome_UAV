@@ -182,7 +182,7 @@ class Trigger:
 
 
 class Vertical:
-    """PX4 vertical feedback with bounded LIO height correction."""
+    """LIO height feedback with rate-limited translation to PX4 local altitude."""
     def __init__(self, plan, start):
         self.plan = plan
         self.start = self.last = start
@@ -195,14 +195,20 @@ class Vertical:
         if not 0 < dt <= .45 or not all(map(math.isfinite, (local_up, acceleration, velocity_up))):
             raise ValueError('采样超时或非有限数据')
         height = local_up if lio_up is None else lio_up
-        if (not math.isfinite(height) or not -.2 <= height <= 1.85
-                or abs(local_up-height) > .35 or abs(acceleration) > 6):
-            raise ValueError('PX4 与 LIO 高度不一致或超出垂直包线')
+        outside = not math.isfinite(height) or not -.2 <= height <= 1.85
+        shock = abs(acceleration) > 6
+        if outside or shock:
+            # This tick is rejected before flight.py writes the normal height CSV.
+            trips = '+'.join(name for name, hit in (
+                ('height', outside), ('accel', shock)) if hit)
+            raise ValueError(
+                f'超出垂直包线 trip={trips} t={now:.6f} '
+                f'px4_m={local_up:.9f} lio_m={height:.9f} diff_m={local_up-height:.9f} '
+                f'az_mps2={acceleration:.6f} vz_up_mps={velocity_up:.6f} bias_m={self.lio_bias:.6f}')
         self.last = now
-        self.h, self.v = local_up, velocity_up
+        self.h, self.v = height, velocity_up
         error = local_up-height-self.lio_bias
         self.lio_bias += max(-.08*dt, min(.08*dt, error*min(1.,3*dt)))
-        self.h -= self.lio_bias
         if self.phase == "route":
             return self.plan.height
         if now-self.start > 10+self.plan.height/.35+self.plan.seconds:

@@ -7,7 +7,7 @@ def trial(freeze):
     phases = []
     for i in range(2100):
         now = i / 20
-        if now >= 60 and i % 2 == 0 and not (freeze and now >= 65):
+        if i % 2 == 0 and not (freeze and now >= .8):
             obs = (now, -s.xy, 0.)
         s.update(now, s.xy, s.yaw, s.height, obs,
                  path_clear=True, site_clear=False, below_clear=True)

@@ -85,4 +85,4 @@ class TestEX5(unittest.TestCase):
         c = Vertical(plan, 0)
         c.phase = 'route'
         with self.assertRaises(ValueError):
-            c.step(.05, .8, .8, 0, velocity_up=0, lio_up=.4)
+            c.step(.05, .8, .8, 0, velocity_up=0, lio_up=math.nan)

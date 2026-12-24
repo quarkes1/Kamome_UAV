@@ -2,6 +2,10 @@
 
 Taskmgr 是 KAMOME 唯一的上层任务调度中心。Jetson 用户服务开机加载已发布的[任务脚本](../missions/README.md)。仅接受函数调用语法的 `.kmgr` 文件。升级后旧语法任务无法启动，需重新发布。无脚本时空闲，有失败标记时暂停。每次运行一个任务。调试机通过 SSH 访问用户私有套接字。
 
+## 已验收任务
+
+标准入口为 [hover.kmgr](../missions/hover.kmgr) 和 [landmark.kmgr](../missions/landmark.kmgr)。地标实飞已验证主动搜索、重捕、FAST-LIO2 高度控制、0.8 m 交接及 PX4 降落上锁。日常发布使用原脚本，现场条件及超时行为见[任务说明](../missions/README.md#已验收入口)。每轮实飞单独开启相机与雷达联录，并核验 ULog。任务调用使用 [.kmgr 命令参考](../docs/API.kmsgh)。
+
 ## 部署
 
 两端按[复建手册](../docs/REBUILD.md)准备相同版本。Jetson 在没有运行任务时执行以下命令。安装脚本会重启服务，且需要能以 `sudo -n` 执行 `loginctl enable-linger`。

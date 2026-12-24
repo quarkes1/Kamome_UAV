@@ -58,7 +58,7 @@ Taskmgr 是唯一的上层任务调度中心。同网 Wi-Fi、USB 和 Tailscale 
 
 ## EX6 航线和地图
 
-当前 Taskmgr 沿用[独立变高任务](../Experiment/preEX/EX6/height.kmgr) 的偏差补偿方法。PX4 以交接时高度为零点，FAST-LIO2 以地面稳定采样为基线。反馈减去限速估计的 PX4 偏差，发送给 PX4 的目标加回同一偏差。ToF 保留在遥测与日志中。
+当前 Taskmgr 取 FAST-LIO2 相对地面基线高度作为反馈。PX4 以交接时高度为零点。通过限速估计两坐标系间的高度偏差，将任务目标换算为 PX4 本地设定点。PX4 短时垂速用于稳定判定。ToF 保留在遥测与日志中。
 
 `route.py` 在起飞坐标系内生成定高、变高与水平目标。`orbit.py` 估算前方目标位置、推进圆弧，并在受阻时沿当前圈回退。板端和模型复用相同的任务解析与航段控制。Gazebo 使用解析几何产生点云，实机使用 MID-360。
 
@@ -68,7 +68,7 @@ Taskmgr 是唯一的上层任务调度中心。同网 Wi-Fi、USB 和 Tailscale 
 
 [当前 .kmgr](../missions/README.md) 支持雷达检查、起飞、保持、降落和确认上锁。[EX5](../Experiment/preEX/EX5/README.md) 在首次保持和降落之间增加平移、转向和重复保持。起飞时记录水平原点和初始航向，后续坐标始终相对该坐标系。Taskmgr 负责发布和开机加载。所有自动飞行都须人工 SA 解锁，再以新的 SD 低→高边沿触发。调试端、脚本和开机服务均无解锁权限。
 
-[EX3](../Experiment/EX3/README.md) 检查独立里程计，[EX4](../Experiment/EX4/README.md) 验证 PX4 水平融合与断流。基础定高和航线使用 PX4 本地高度与垂速。FAST-LIO2 提供独立高度一致性检查和慢偏差修正。冻结的 EX5 版本使用当时的 ToF 判据。IMU 用于姿态与加速度检查。机顶雷达负责水平定位。条件分支、Python SDK 和 MCP 属于后续规划。
+[EX3](../Experiment/EX3/README.md) 检查独立里程计，[EX4](../Experiment/EX4/README.md) 验证 PX4 水平融合与断流。基础定高、航线和视觉尺度均采用 FAST-LIO2 相对高度。地标搜索与定点降落使用已验收的 [landmark.kmgr](../missions/landmark.kmgr)。冻结的 EX5 版本使用当时的 ToF 判据。IMU 用于姿态与加速度检查。机顶雷达负责水平定位。条件分支、Python SDK 和 MCP 属于后续规划。
 
 ### EX5 自适应平面（2026-12-22）
 

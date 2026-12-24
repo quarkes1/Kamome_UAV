@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply Jetson task log retention
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/uav/taskmgr/prune_logs.py --apply
+Nice=15

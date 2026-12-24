@@ -1,10 +1,15 @@
-"""Takeoff-relative forward/right metres. Timed, piecewise linear patrol."""
+"""Takeoff-relative forward/right metres. Timed square search."""
 import math
 import cmath
 
-PATROL = (0j, .53+.42j, -.42+.56j, -.58-.32j, .34-.55j, .62+.05j,
-          -.36-.26j, .08+.60j, .55-.31j, -.53-.58j, -.60+.28j, .32+.48j, 0j)
-SWEEP = (0j, .56-.57j, .56+.57j, -.56+.57j, -.56-.57j, 0j)
+SITE_HALF_LENGTH = 1.70
+SITE_HALF_WIDTH = 1.20
+SEARCH_SECONDS = 60
+HANDOFF_HEIGHT = .80
+CONFIRM_SECONDS = 1.5
+HEIGHT_TOLERANCE = .05
+# Leave margin between the commanded sweep and the site boundary.
+SWEEP = (0j, 1.50-1.02j, 1.50+1.02j, -1.50+1.02j, -1.50-1.02j, 0j)
 
 def point(path, elapsed, duration):
     t = min(1.,max(0.,elapsed/duration))*(len(path)-1)
@@ -14,15 +19,15 @@ def point(path, elapsed, duration):
 def wrap(a):
     return math.atan2(math.sin(a),math.cos(a))
 
-def bound(z):
-    return max(abs(z.real),abs(z.imag))
+def inside_search_area(z):
+    return abs(z.real)<SITE_HALF_LENGTH and abs(z.imag)<SITE_HALF_WIDTH
 
 def limit(z,step):
     return z*min(1,step/max(abs(z),1e-9))
 
 class Search:
     def __init__(self):
-        self.phase='patrol'
+        self.phase='search'
         self.start=None
         self.since=None
         self.samples=[]
@@ -36,13 +41,17 @@ class Search:
         self.search_time=0.
         self.losses=0
         self.anchor=None
+        self.probe_since=None
+        self.observation_result=None
+        self.confirming_handoff=None
 
-    def update(self,t,p,yaw,h,obs,*,path_clear,site_clear,below_clear):
+    def update(self,t,p,yaw,h,obs,*,path_clear,site_clear,below_clear,camera_stale=False):
         if self.start is None:
             self.start=self.since=t
+            self.height=h
         dt=t-self.last if self.last is not None else .05
         self.last=t
-        if not 0<dt<=.45 or not all(map(math.isfinite,[p.real,p.imag,yaw,h])) or bound(p)>=1 or h>1.6:
+        if not 0<dt<=.45 or not all(map(math.isfinite,[p.real,p.imag,yaw,h])) or not inside_search_area(p) or h>1.6:
             raise ValueError('invalid state or geofence')
         def enter(phase):
             self.phase,self.since=phase,t
@@ -52,28 +61,41 @@ class Search:
         age=t-self.start
         if self.phase in ('search','recover'):
             self.search_time+=dt
-        if self.phase=='patrol' and age>=60:
-            enter('search')
-        if self.phase in ('search','recover') and self.search_time>=30-1e-8:
+        if self.phase in ('search','recover') and self.search_time>=SEARCH_SECONDS-1e-8:
             self.xy,self.yaw,self.height=p,yaw,h
             enter('settle')
         accepted=False
-        if self.phase in ('search','recover','align','descend'):
-            if obs is not None:
+        self.observation_result=None
+        if (self.phase == 'align' and obs is None and camera_stale
+                and self.last_seen is not None and 0 <= t-self.last_seen < .25
+                and t-self.since <= 22 and below_clear):
+            self.stable=None
+            self.observation_result='stale_hold'
+            return
+        if self.phase in ('search','recover','align'):
+            if obs is None:
+                self.observation_result='no_observation'
+            else:
                 stamp,delta,angle=obs
                 # Faster control ticks may see the same camera sample. Hold
                 # references without counting a lock, landing or descending.
-                if (self.phase in ('align','descend') and stamp==self.last_seen
+                if (self.phase == 'align' and stamp==self.last_seen
                         and 0<=t-stamp<.15 and t-self.since<=22):
-                    if self.phase=='descend' and not below_clear:
-                        enter('takeover')
                     return
                 goal=p+delta*cmath.exp(1j*yaw)
                 psi=wrap(yaw+angle)
-                if (0<=t-stamp<.2 and bound(goal)<.90 and math.isfinite(psi)
-                        and (self.last_seen is None or stamp>self.last_seen)):
+                if not 0<=t-stamp<.2:
+                    self.observation_result='sample_age'
+                elif not inside_search_area(goal):
+                    self.observation_result='target_bounds'
+                elif not math.isfinite(psi):
+                    self.observation_result='heading_invalid'
+                elif self.last_seen is not None and not stamp>self.last_seen:
+                    self.observation_result='not_new'
+                else:
                     if self.samples and (abs(goal-self.samples[-1][0])>.08 or
                             abs(wrap(psi-self.samples[-1][1]))>.14 or stamp-self.last_seen>.22):
+                        self.observation_result='sequence_reset'
                         self.samples=[]
                     if self.target is None or (abs(goal-self.target)<.12 and abs(wrap(psi-self.angle))<.18):
                         accepted=True
@@ -84,51 +106,68 @@ class Search:
                             self.angle=cmath.phase(sum(cmath.exp(1j*a) for _,a in self.samples))
                             if self.phase in ('search','recover'):
                                 enter('align')
-            if self.phase in ('align','descend') and (not accepted or t-self.since>22):
+                    else:
+                        self.observation_result=(f'target_gate dxy_m={abs(goal-self.target):.5f} '
+                                                 f'dyaw_rad={abs(wrap(psi-self.angle)):.5f}')
+            if self.phase=='align' and (not accepted or t-self.since>22):
                 # A single miss cancels descent. Never land from the last observation.
+                if t-self.since>22:
+                    self.observation_result='phase_timeout'
                 self.losses+=1
                 self.anchor=self.target
+                self.probe_since=None
                 self.samples=[]
                 self.xy=p
                 self.height=min(1.5,h)
                 self.yaw=yaw
                 enter('recover')
-        if self.phase=='patrol':
-            self.xy=point(PATROL,age,60)
-        elif self.phase=='search':
-            self.xy=point(SWEEP,age-60,30)
+        if self.phase=='search':
+            self.xy=point(SWEEP,age,SEARCH_SECONDS)
         elif self.phase=='recover':
             if not below_clear:
                 enter('takeover')
                 return
-            # Hold for six fresh observations, then probe around last known location.
-            elapsed=t-self.since
-            if elapsed>.6:
-                radius=min(.15,.025*(elapsed-.6))
-                candidate=self.anchor+radius*cmath.exp(1j*.9*(elapsed-.6))
-                goal=complex(max(-.89,min(.89,candidate.real)),max(-.89,min(.89,candidate.imag)))
-                self.xy+=limit(goal-self.xy,.10*dt)
-        elif self.phase in ('align','descend'):
+            # Revisit the last confirmed target at the held altitude, then
+            # scan nearby. Only fresh observations can authorize descent.
+            if self.probe_since is None and abs(p-self.anchor)<.08:
+                self.probe_since=t
+            candidate=self.anchor
+            if self.probe_since is not None:
+                elapsed=max(0.,t-self.probe_since-.6)
+                radius=min(.15,.025*elapsed)
+                candidate+=radius*cmath.exp(1j*.9*elapsed)
+            forward_limit=SITE_HALF_LENGTH-.01
+            right_limit=SITE_HALF_WIDTH-.01
+            goal=complex(max(-forward_limit,min(forward_limit,candidate.real)),
+                         max(-right_limit,min(right_limit,candidate.imag)))
+            self.xy+=limit(goal-self.xy,.10*dt)
+        elif self.phase=='descend':
+            if not below_clear or t-self.since>22:
+                enter('takeover')
+                return
+            self.height=max(HANDOFF_HEIGHT,self.height-.13*dt)
+            if self.height<=HANDOFF_HEIGHT and abs(h-HANDOFF_HEIGHT)<HEIGHT_TOLERANCE:
+                self.samples.clear()
+                enter('align')
+        elif self.phase=='align':
             fresh=t-self.last_seen<.18 and len(self.samples)==6
             if fresh:
                 self.xy+=limit(self.target-self.xy,.18*dt)
                 if abs(self.target-p)<.30:
                     self.yaw=wrap(self.yaw+max(-.45*dt,min(.45*dt,wrap(self.angle-self.yaw))))
-            good=fresh and abs(p-self.target)<.045 and abs(wrap(yaw-self.angle))<.055
-            if self.phase=='descend':
-                if not below_clear:
-                    enter('takeover')
-                    return
-                if good:
-                    self.height=max(.60,self.height-.13*dt)
-                good=good and abs(h-.60)<.05 and self.height<=.60
-            self.stable=(self.stable or t) if good else None
-            if self.stable and t-self.stable>=1:
-                if self.phase=='align':
-                    enter('descend')
-                else:
+            at_handoff=abs(h-HANDOFF_HEIGHT)<HEIGHT_TOLERANCE
+            if at_handoff != self.confirming_handoff:
+                self.stable=None
+                self.confirming_handoff=at_handoff
+            ready=fresh and abs(p-self.target)<.045 and (at_handoff or h>=HANDOFF_HEIGHT+HEIGHT_TOLERANCE)
+            self.stable=(t if self.stable is None else self.stable) if ready and below_clear else None
+            if self.stable is not None and t-self.stable>=CONFIRM_SECONDS:
+                if at_handoff:
                     self.landed_on='book'
                     enter('land')
+                else:
+                    self.height=h
+                    enter('descend')
         elif self.phase=='settle':
             if not site_clear or not below_clear or t-self.since>5:
                 enter('takeover')

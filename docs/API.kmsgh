@@ -1,10 +1,12 @@
-/* KAMOME .kmgr 命令参考 · 2026-12-23
+/* KAMOME .kmgr 命令参考 · 2026-12-24
  * 签名与当前 taskmgr/kmgr.py 对齐。参数名用于说明；脚本填写具体值。
  * 文件使用 UTF-8，最多 4096 字节。支持 // 和块注释。
  * 顺序为 lidar_init、takeoff、hold、可选航段、land、wait_for_lock。
  * 可选航段最多 24 条，航段中的 hold 累计最多 60s。
  * 距离和时长最多两位小数，航向最多两位小数。单位紧随数字。
- * 基础起降已通过实机验收。扩展航段的验收状态见 Experiment/README.md。
+ * 基础起降、T 形地标搜索与定点降落已通过实机验收。
+ * 日常调用直接使用 missions/hover.kmgr 或 missions/landmark.kmgr。
+ * 每项扩展航段的验收范围见 Experiment/README.md。
  */
 
 lidar_init();
@@ -15,7 +17,8 @@ takeoff(height);
 
 hold(duration);
 /* @duration 1s 至 60s。
- * 首次保持在高度和垂速稳定 0.5s 后开始，偏离时重新计时。
+ * 首次保持使用 FAST-LIO2 相对高度和 PX4 短时垂速，稳定 0.5s 后开始。
+ * 偏离时重新计时。ToF 只记录。
  * 航段内保持当前目标，等待位置稳定。含升降的任务同时检查高度和垂速。
  */
 
@@ -42,12 +45,22 @@ orbit_front(turns, stop_distance);
  */
 
 landmark_search(flat_site);
-/* 地标任务固定使用 takeoff(0.8m)、hold、altitude_to(1.45m)、
- * hold、landmark_search、land、wait_for_lock，前置 lidar_init。
- * 巡航 60s，主动搜索累计最多 30s。确认地标后对准，下降至约 0.60m 交接。
- * 已确认整片搜索区可原地降落时可填写 flat_site，超时稳定后原地降落。
- * landmark_search() 在搜索超时时保持位置并等待人工接管。
- * 已部署并实测巡航、锁定、重捕和视觉下降。自动降落交接和上锁待实机验收。
+/* 已实飞验收 T 形目标搜索、重捕、定点降落与自动上锁。
+ * 标准调用见 missions/landmark.kmgr，依次执行
+ * lidar_init(); takeoff(0.8m); hold(3s); altitude_to(1.45m);
+ * hold(2s); landmark_search(flat_site); land(); wait_for_lock();
+ * 解析器允许两个 hold 使用各自的合法时长。升高段固定为 1.45m，净空参数为 0.8m。
+ * 默认网场 4 × 5 × 3m，在近中心起飞，机头沿 5m 长边。
+ * 机体中心边界分别为前后 ±1.70m、左右 ±1.20m。
+ * 在 1.45m 立即开始扫掠，角点前后 ±1.50m、左右 ±1.02m。
+ * 主动搜索和重搜累计上限 60s，水平移动方向净空门限 0.8m。
+ * 高度以 FAST-LIO2 相对起飞高度为准。连续 6 帧一致观测可锁定。
+ * 位置误差小于 45mm 并连续 1.5s 后，固定水平目标和航向降至 0.8m。
+ * 到达 0.8m 交接区间（偏差小于 0.05m）后，用新帧再次确认位置 1.5s，
+ * 然后交给 PX4 自动降落。两段下降途中均不因视觉丢标或对齐变化中止。
+ * 当前解析器要求从 1.45m 开始地标任务，0.8m 直接确认仅是控制器能力。
+ * @flat_site 现场已确认搜索区可就地降落时使用。搜索超时且稳定、净空有效时
+ * 请求 PX4 原地降落。传空参数 landmark_search() 时，搜索超时进入等待接管。
  */
 
 land();

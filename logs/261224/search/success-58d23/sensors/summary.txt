@@ -1,0 +1,14 @@
+
+Files:             lidar_0.mcap
+Bag size:          1.7 GiB
+Storage id:        mcap
+ROS Distro:        jazzy
+Duration:          460.225273200s
+Start:             Dec 24 2026 14:55:38.851893404 (1798095338.851893404)
+End:               Dec 24 2026 15:03:19.077166604 (1798095799.077166604)
+Messages:          100951
+Topic information: Topic: /Odometry | Type: nav_msgs/msg/Odometry | Count: 4564 | Serialization Format: cdr
+                   Topic: /livox/imu | Type: sensor_msgs/msg/Imu | Count: 91816 | Serialization Format: cdr
+                   Topic: /livox/lidar | Type: livox_ros_driver2/msg/CustomMsg | Count: 4571 | Serialization Format: cdr
+Service:           0
+Service information:

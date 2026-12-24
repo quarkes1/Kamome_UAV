@@ -16,3 +16,8 @@ __pycache__/
 /logs/261222/
 /logs/261223/landmark/attempt01/takeoff.mjpg
 /logs/261223/landmark/attempt02/flight.mjpg
+
+# Onboard raw flight recording stays out of Git.
+/logs/**/*.mjpg
+/logs/**/*.mjpeg
+/logs/**/*.mcap

@@ -21,6 +21,9 @@ class ULogStream:
         self.error = None
         self.requested_at = None
         self.accepted = False
+        self.attempts = 0
+        self.retry_after = 0.
+        self.skipped_prefix = 0
 
     def command(self, command):
         self.link.mav.command_long_send(1, 1, command, 0, *([0.]*7))
@@ -30,17 +33,32 @@ class ULogStream:
             self.link.mav.heartbeat_send(self.m.MAV_TYPE_ONBOARD_CONTROLLER,
                 self.m.MAV_AUTOPILOT_INVALID, 0, 0, self.m.MAV_STATE_ACTIVE)
             self.heartbeat_at = now + .8
-        if ground_ready and self.requested_at is None:
+        if self.requested_at is not None and not self.ready(now) and not self.header:
+            if now-self.requested_at > 8:
+                self.error = self.error or f'8 秒内未收到有效 ULog 流 · 跳过非起始分片 {self.skipped_prefix}'
+            if self.error and ground_ready and self.attempts < 2:
+                print(f'ULog 地面重试 · {self.error}', flush=True)
+                self.command(self.m.MAV_CMD_LOGGING_STOP)
+                self.requested_at = None
+                self.retry_after = now + 1.
+        if ground_ready and self.requested_at is None and now >= self.retry_after:
+            self.pending.clear()
+            self.sequence = None
+            self.waiting_boundary = False
+            self.accepted = False
+            self.error = None
+            self.skipped_prefix = 0
             self.requested_at = now
+            self.attempts += 1
             self.command(self.m.MAV_CMD_LOGGING_START)
             self.started = True
-        if self.requested_at is not None and not self.header and now-self.requested_at > 8:
-            self.error = self.error or '8 秒内未收到有效 ULog 流'
 
     def ready(self, now):
         return self.accepted and self.last_data is not None and now-self.last_data < 2 and not self.error
 
     def receive(self, message, kind, now):
+        if self.requested_at is None:
+            return
         if kind == 'COMMAND_ACK' and message.command == self.m.MAV_CMD_LOGGING_START:
             if message.result == self.m.MAV_RESULT_ACCEPTED:
                 self.accepted = True
@@ -54,6 +72,9 @@ class ULogStream:
             return
         if kind == 'LOGGING_DATA_ACKED':
             self.link.mav.logging_ack_send(1, 1, message.sequence)
+        if not self.header and self.sequence is None and message.sequence != 0:
+            self.skipped_prefix += 1
+            return
         if self.error or message.sequence == self.sequence:
             return
         payload = bytes(message.data[:message.length])
@@ -98,7 +119,18 @@ class ULogStream:
     def close(self):
         try:
             if self.started:
-                self.command(self.m.MAV_CMD_LOGGING_STOP)
+                stop = self.m.MAV_CMD_LOGGING_STOP
+                self.command(stop)
+                deadline = time.monotonic() + .8
+                while (remaining := deadline-time.monotonic()) > 0:
+                    ack = self.link.recv_match(type='COMMAND_ACK', blocking=True, timeout=remaining)
+                    if ack is None:
+                        break
+                    if (ack.command == stop and ack.result == self.m.MAV_RESULT_ACCEPTED
+                            and (ack.get_srcSystem(), ack.get_srcComponent()) == (1, 1)
+                            and ack.target_system == self.link.source_system
+                            and ack.target_component == self.link.source_component):
+                        break
         finally:
             self.file.close()
             print(f'ULog 已结束 {self.path} · 丢失 MAVLink 分片 {self.gaps}', flush=True)

@@ -18,7 +18,7 @@ EX5 的 `move_to(0m, 1m, 1.0m);` 将右移航段的避障触发距离设为 1.0 
 
 [EX6](../Experiment/preEX/EX6/README.md) 增加 `altitude_to(1.6m, 0.8m);` 和 `orbit_front(2, 0.8m);`，第二个参数均为可选触发距离。绕行从起点开始，必须是最后一个航段，不能与 move_to 混用。见[候选签名](../Experiment/preEX/EX6/API.kmsgh)和[示例](../Experiment/preEX/EX6/chair.kmgr)。
 
-[landmark.kmgr](landmark.kmgr) 执行 T 形地标搜寻与定点降落。K230 新帧进入起飞预检。任务在 1.45 m 巡航 60 s，最多累计搜索 30 s，锁定后对准并下降至约 0.60 m 交由 PX4 降落。脚本中的 `flat_site` 仅用于操作者已确认整片区域可就地降落的场地。更换场地后须重新确认。见[实验说明](../Experiment/landmark/search/README.md)。
+[landmark.kmgr](landmark.kmgr) 执行 T 形地标搜寻与定点降落。K230 新帧进入起飞预检。任务升至 1.45 m 后立即在以起飞点为中心的 3.4 × 2.4 m 矩形内搜索，最多累计搜索 60 s，每次位置确认保持 1.5 s。高于 0.8 m 时先确认并降至 0.8 m，然后再次确认并交给 PX4。两段下降均不检查视觉对齐或丢标。脚本中的 `flat_site` 仅用于操作者已确认整片区域可就地降落的场地。更换场地后须重新确认。见[实验说明](../Experiment/landmark/search/README.md)。
 
 Taskmgr 只执行采用上述函数调用语法的 `.kmgr` 文件。旧式逐行命令和 `#` 注释会导致校验失败。
 
@@ -26,11 +26,11 @@ Taskmgr 只执行采用上述函数调用语法的 `.kmgr` 文件。旧式逐行
 |---|---|
 | lidar_init() | 获取周围点云和 IMU，检查数据连续性。机顶雷达无需看见地面 |
 | takeoff | 相对起飞点高度，0.4–1.5 m。目标按 0.35 m/s 递增 |
-| hold | PX4 相对高度误差小于 8 cm，且 PX4 垂速绝对值小于 0.14 m/s，稳定 0.5 s 后连续保持 1–60 s。偏离时重新计时 |
+| hold | FAST-LIO2 相对高度误差小于 8 cm，且 PX4 垂速绝对值小于 0.14 m/s，稳定 0.5 s 后连续保持 1–60 s。偏离时重新计时 |
 | land | 请求 PX4 自动降落 |
 | wait_for_lock() | 等待落地和自动上锁反馈，超时报告失败，实机不发送强制上锁 |
 
-当前任务以 PX4 高度及垂速为反馈，FAST-LIO2 提供地面基线和相对高度。偏差估计限速 0.08 m/s，设定点换算回 PX4 坐标。原始 PX4 与 LIO 相对高度差超过 0.35 m 或航段高度偏差超过 0.25 m 时退出。
+当前任务以 FAST-LIO2 相对起飞高度为准，PX4 垂速用于起飞与定高的短时判据。利用限速 0.08 m/s 的坐标偏差估计把设定点换算回 PX4 本地坐标。两路高度差保留在日志中，航段的 LIO 高度跟踪偏差超过 0.25 m 时退出。
 
 参数范围是解释器限制，现场另核对净空。ToF 仅记录和显示，缺测或跳变不改变任务判定。IMU 用于加速度和姿态相关检查，FAST-LIO2 向 PX4 提供水平外部定位。见 [EX4](../Experiment/EX4/README.md) 和 [当前高度输入](../docs/SOFTWARE.md#后续实验的高度输入)。
 
@@ -44,6 +44,15 @@ Taskmgr 只执行采用上述函数调用语法的 `.kmgr` 文件。旧式逐行
 ./ptaskmgr --sitl missions/hover.kmgr
 .venv-px4/bin/python -m unittest discover -s tests
 ```
+
+## 已验收入口
+
+| 目标 | 标准脚本 | 实机验收范围 |
+|---|---|---|
+| 自动起降与原地保持 | [hover.kmgr](hover.kmgr) | 0.8 m 自动起飞、定高、PX4 降落与上锁 |
+| T 形地标搜索和定点降落 | [landmark.kmgr](landmark.kmgr) | 网场搜索、锁定及重捕、0.8 m 高度复核、定点降落与上锁 |
+
+日常调用直接选用标准脚本。定位和降落门限、搜索路径及计时由任务实现提供。地标脚本中的 `flat_site` 代表整个搜索区已经现场确认可就地降落。[验收记录](../logs/261224/search/success-e450/README.md)
 
 ## 发布和撤销
 

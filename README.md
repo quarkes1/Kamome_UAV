@@ -6,9 +6,15 @@ KAMOME 是一个面向自主飞行、机器人感知和智能体交互的软硬�
 
 ## 已实现
 
-DJI M100 已完成 [0.8 m 自动起飞、定高 3 秒、降落和上锁](logs/261210/README.md)。Jetson 上电启动 Taskmgr，加载已发布任务。遥控器通过 SA 解锁、SD 交接。当前任务使用 PX4 高度和垂速，FAST-LIO2 提供定位和高度偏差修正，ToF 仅供遥测对照。后续开发保留[飞行基线](missions/BASELINE.md)。
+DJI M100 已完成 [0.8 m 自动起飞、定高 3 秒、降落和上锁](logs/261210/README.md)。Jetson 上电启动 Taskmgr，加载已发布任务。遥控器通过 SA 解锁、SD 交接。当前任务使用 FAST-LIO2 相对高度。PX4 提供本地设定点坐标和短时垂速，ToF 仅供遥测对照。后续开发保留[飞行基线](missions/BASELINE.md)。
 
-[T 形地标任务](Experiment/landmark/search/README.md) 已实飞验证巡航、锁定、重捕及视觉下降，支持 PX4 ULog 与雷达、相机联录。自动降落交接与上锁仍待完整实机验收。
+| 已验收功能 | 日常调用 | 实飞证据 |
+|---|---|---|
+| 自动起飞、原地定高、降落上锁 | `./kamome taskmgr missions/hover.kmgr` | [基础起降记录](logs/261210/README.md) |
+| T 形地标主动搜索、锁定与重捕 | `./kamome taskmgr missions/landmark.kmgr` | [最新版实飞记录](logs/261224/search/success-e450/README.md) |
+| 在 T 形地标处定点降落、自动上锁 | 同一地标任务，找到目标后自动执行 | [实飞交接与上锁](logs/261224/search/success-e450/README.md) |
+
+地标任务直接使用已验收的脚本和设置。默认在 4 × 5 × 3 m 隔离网场近中心起飞，机头沿长边，采用 3.4 × 2.4 m 水平搜索边界和 0.8 m 水平净空门限。搜索到降落的逻辑见[地标任务说明](Experiment/landmark/search/README.md#轨迹和识别)。
 
 ## 操作
 

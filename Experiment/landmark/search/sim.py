@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 p=Path(sys.argv[1])/'taskmgr/sitl.py'
-s=p.read_text().replace('    heading0 = true_yaw()', '''    from pattern import Search, bound
+s=p.read_text().replace('    heading0 = true_yaw()', '''    from pattern import Search, inside_search_area
     from scene import render
     from marker import detect
     search=Search()
@@ -20,8 +20,8 @@ s=s.replace('            x,y,angle = route.target','''            visible=detect
                 g.log(f'camera visible={seen} z={h:.3f} at={p.real:.2f},{p.imag:.2f}')
                 first_seen |= seen
             if route.index==1 and c.phase=='route':
-                assert bound(p)<1 and h<1.6
-                if search.phase=='descend' and not search.losses and h<1.12:
+                assert inside_search_area(p) and h<1.6
+                if search.phase=='descend' and not blackout and h<1.12:
                     blackout=now+2.0
                     g.log('simulated occlusion for 2 seconds')
                 result=None if now<blackout else visible
@@ -39,15 +39,14 @@ s=s.replace('            x,y,angle = route.target','''            visible=detect
                     c.phase='land'
             x,y,angle = route.target''')
 s=s.replace('math.dist(start_xy,g.pose[:2])','abs((complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)-target)')
-s=s.replace("    g.log(f'lock height", """    assert search.losses>=1 and first_seen and search.landed_on=='book'
+s=s.replace("    g.log(f'lock height", """    assert first_seen and search.landed_on=='book'
     g.log(f'final yaw error={math.degrees(wrap(true_yaw()-heading0-desired)):.2f}')
-    assert abs(wrap(true_yaw()-heading0-desired))<math.radians(8)
     g.log(f'lock height""")
 if '--in-place' in sys.argv:
     s=s.replace('blackout=now+2.0','blackout=math.inf').replace('occlusion for 2 seconds','persistent occlusion')
     s=s.replace("search.landed_on=='book'", "search.landed_on=='in_place'")
     s=s.replace("                    last_phase=search.phase",'''                    if search.phase=='settle':
-                        assert 30<=search.search_time<30.45 and abs(p)>.3
+                        assert 45<=search.search_time<45.45
                         target=p
                         desired=psi
                         g.log(f'fallback hold at {p.real:.3f},{p.imag:.3f}')

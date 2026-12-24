@@ -1,0 +1,79 @@
+2026-12-24T15:26:25.542754+08:00 localhost.localdomain python3[47920]: 启动后 542.5s  Taskmgr 待命
+2026-12-24T15:26:25.755913+08:00 localhost.localdomain python3[47920]: 启动后 542.7s  启动 mission 65a88d61816046b9891f3786f253dbb2 PID 48011
+2026-12-24T15:26:28.456480+08:00 localhost.localdomain python3[47920]: 启动后 545.4s  数据就绪
+2026-12-24T15:26:28.457106+08:00 localhost.localdomain python3[47920]: 启动后 545.4s  等待数据 · mode=2 · 已上锁 · landed=1 · PX4 -7.04,-0.10 yaw=-1.659 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:26:28.508557+08:00 localhost.localdomain python3[47920]: 启动后 545.5s  ULog 已开始 /home/nvidia/uav/logs/261224/search/large-site-152624/px4-1798097188296054144.ulg
+2026-12-24T15:26:29.128036+08:00 localhost.localdomain python3[48426]: [INFO] [1798097189.127974785] [livox_lidar_publisher]: Livox Ros Driver2 Version: 1.2.6
+2026-12-24T15:26:29.128837+08:00 localhost.localdomain python3[48426]: [INFO] [1798097189.128804364] [livox_lidar_publisher]: Data Source is raw lidar.
+2026-12-24T15:26:29.128932+08:00 localhost.localdomain python3[48426]: [INFO] [1798097189.128861035] [livox_lidar_publisher]: Config file : /home/nvidia/uav/config/mid360.json
+2026-12-24T15:26:29.130891+08:00 localhost.localdomain python3[48426]: LdsLidar *GetInstance
+2026-12-24T15:26:29.130891+08:00 localhost.localdomain python3[48426]: config lidar type: 8
+2026-12-24T15:26:29.130891+08:00 localhost.localdomain python3[48426]: successfully parse base config, counts: 1
+2026-12-24T15:26:29.133284+08:00 localhost.localdomain python3[48426]: [INFO] [1798097189.132962469] [livox_lidar_publisher]: Init lds lidar success!
+2026-12-24T15:26:29.226919+08:00 localhost.localdomain python3[47920]: 启动后 546.2s  等待 cloud,imu,lio · mode=2 · 已上锁 · landed=1 · PX4 -7.04,-0.10 yaw=-1.659 · flags=165 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:26:29.431713+08:00 localhost.localdomain python3[48443]: [INFO] [1798097189.431632974] [laser_mapping]: p_pre->lidar_type 1
+2026-12-24T15:26:29.432721+08:00 localhost.localdomain python3[48443]: Multi thread started
+2026-12-24T15:26:29.432721+08:00 localhost.localdomain python3[48443]: ~~~~/home/nvidia/uav/lio_ws/src/fast_lio/ file opened
+2026-12-24T15:26:29.462082+08:00 localhost.localdomain python3[48443]: [INFO] [1798097189.461998041] [laser_mapping]: Node init finished.
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: GetFreeIndex key:livox_lidar_335653056.
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: Init queue, real query size:16.
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: Lidar[0] storage queue size: 10
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: set pcl data type, handle: 335653056, data type: 1
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: set scan pattern, handle: 335653056, scan pattern: 0
+2026-12-24T15:26:31.137882+08:00 localhost.localdomain python3[48426]: begin to change work mode to 'Normal', handle: 335653056
+2026-12-24T15:26:31.140808+08:00 localhost.localdomain python3[48426]: successfully set data type, handle: 335653056, set_bit: 2
+2026-12-24T15:26:31.140808+08:00 localhost.localdomain python3[48426]: successfully set pattern mode, handle: 335653056, set_bit: 0
+2026-12-24T15:26:31.140808+08:00 localhost.localdomain python3[48426]: successfully set lidar attitude, ip: 192.168.1.20
+2026-12-24T15:26:31.140808+08:00 localhost.localdomain python3[48426]: successfully change work mode, handle: 335653056
+2026-12-24T15:26:31.140808+08:00 localhost.localdomain python3[48426]: successfully enable Livox Lidar imu, ip: 192.168.1.20
+2026-12-24T15:26:32.134586+08:00 localhost.localdomain python3[48426]: [INFO] [1798097192.134156629] [livox_lidar_publisher]: livox/imu publish use imu format
+2026-12-24T15:26:32.152418+08:00 localhost.localdomain python3[48426]: [INFO] [1798097192.152350478] [livox_lidar_publisher]: livox/lidar publish use livox custom format
+2026-12-24T15:26:32.200936+08:00 localhost.localdomain python3[48443]: [WARN] [1798097192.200867315] [laser_mapping]: No point, skip this scan!
+2026-12-24T15:26:32.209826+08:00 localhost.localdomain python3[48443]: IMU Initial Done
+2026-12-24T15:26:32.210132+08:00 localhost.localdomain python3[48443]: [WARN] [1798097192.210061198] [laser_mapping]: No point, skip this scan!
+2026-12-24T15:26:32.228258+08:00 localhost.localdomain python3[48443]: [INFO] [1798097192.228065964] [laser_mapping]: Initialize the map kdtree
+2026-12-24T15:26:32.305401+08:00 localhost.localdomain python3[47920]: 启动后 549.3s  等待 lio · mode=2 · 已上锁 · landed=1 · PX4 -7.04,-0.10 yaw=-1.659 · flags=165 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:26:33.840028+08:00 localhost.localdomain python3[47920]: 启动后 550.8s  禁止起飞 · 定位无效 · mode=2 · 已上锁 · landed=1 · LIO -0.01,-0.01,-0.03 · PX4 -7.04,-0.10 yaw=-1.659 · flags=165 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:26:35.375529+08:00 localhost.localdomain python3[47920]: 启动后 552.3s  等待人工档、上锁、低油门和稳定地面 · mode=2 · 已上锁 · landed=1 · LIO -0.01,-0.01,-0.03 · PX4 -0.00,-0.00 yaw=-1.659 · flags=431 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:26:58.462591+08:00 localhost.localdomain python3[47920]: 启动后 575.4s  等待 SA 人工解锁 · mode=2 · 已上锁 · landed=1 · LIO -0.02,-0.02,-0.04 · PX4 -0.01,-0.01 yaw=-1.659 · flags=431 · ToF=16cm · SA/SD 999/999
+2026-12-24T15:27:03.838055+08:00 localhost.localdomain python3[47920]: 启动后 580.8s  预发送零速度 · mode=2 · 已解锁 · landed=1 · LIO -0.02,-0.02,-0.04 · PX4 -0.01,-0.01 yaw=-1.658 · flags=431 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:27:05.380659+08:00 localhost.localdomain python3[47920]: 启动后 582.3s  允许 SD 低→高 · mode=2 · 已解锁 · landed=1 · LIO -0.02,-0.02,-0.04 · PX4 -0.02,-0.01 yaw=-1.658 · flags=431 · ToF=16cm · SA/SD 2000/999
+2026-12-24T15:27:08.457171+08:00 localhost.localdomain python3[47920]: 启动后 585.4s  takeoff · -0.00 m · 19824 点 · mode=6 · 已解锁 · landed=1 · LIO -0.02,-0.02,-0.04 · PX4 -0.01,-0.01 yaw=-1.658 · flags=431 · ToF=16cm · SA/SD 2000/2000
+2026-12-24T15:27:16.921396+08:00 localhost.localdomain python3[47920]: 启动后 593.9s  hold · 0.76 m · 19957 点 · mode=6 · 已解锁 · landed=2 · LIO 0.09,0.01,0.73 · PX4 0.01,0.07 yaw=-1.656 · flags=303 · ToF=98cm · SA/SD 2000/2000
+2026-12-24T15:27:19.602156+08:00 localhost.localdomain python3[47920]: 启动后 596.6s  begin 0 altitude_to (1.45, 0.8) at=-0.027,0.004
+2026-12-24T15:27:20.012154+08:00 localhost.localdomain python3[47920]: 启动后 597.0s  altitude_to · 0.83 m · 19960 点 · mode=6 · 已解锁 · landed=2 · LIO 0.03,-0.02,0.80 · PX4 -0.01,0.02 yaw=-1.658 · flags=303 · ToF=105cm · SA/SD 2000/2000
+2026-12-24T15:27:23.913400+08:00 localhost.localdomain python3[47920]: 启动后 600.9s  end 0 altitude_to ok at=-0.029,0.002 yaw=0.0
+2026-12-24T15:27:23.965600+08:00 localhost.localdomain python3[47920]: 启动后 600.9s  begin 1 hold 2.0 at=-0.029,0.001
+2026-12-24T15:27:24.632391+08:00 localhost.localdomain python3[47920]: 启动后 601.6s  hold · 1.49 m · 18672 点 · mode=6 · 已解锁 · landed=2 · LIO 0.04,-0.02,1.44 · PX4 -0.02,0.02 yaw=-1.660 · flags=303 · ToF=169cm · SA/SD 2000/2000
+2026-12-24T15:27:25.972679+08:00 localhost.localdomain python3[47920]: 启动后 602.9s  end 1 hold ok at=0.016,-0.025 yaw=-0.3
+2026-12-24T15:27:26.027070+08:00 localhost.localdomain python3[47920]: 启动后 603.0s  602.984 search vision=no_observation camera=no_detection age_ms=61.85 h_m=1.495
+2026-12-24T15:27:26.180476+08:00 localhost.localdomain python3[47920]: 启动后 603.1s  地标任务 search · 1.50 m · 18685 点 · mode=6 · 已解锁 · landed=2 · LIO -0.00,-0.02,1.46 · PX4 -0.04,-0.03 yaw=-1.663 · flags=303 · ToF=168cm · SA/SD 2000/2000
+2026-12-24T15:27:27.053483+08:00 localhost.localdomain python3[47920]: 启动后 604.0s  604.010 search vision=no_observation camera=no_detection age_ms=38.05 h_m=1.527
+2026-12-24T15:27:28.073744+08:00 localhost.localdomain python3[47920]: 启动后 605.0s  605.030 search vision=no_observation camera=no_detection age_ms=61.52 h_m=1.540
+2026-12-24T15:27:29.100485+08:00 localhost.localdomain python3[47920]: 启动后 606.1s  606.057 search vision=no_observation camera=no_detection age_ms=38.78 h_m=1.543
+2026-12-24T15:27:30.124727+08:00 localhost.localdomain python3[47920]: 启动后 607.1s  607.081 search vision=no_observation camera=no_detection age_ms=67.53 h_m=1.556
+2026-12-24T15:27:31.144365+08:00 localhost.localdomain python3[47920]: 启动后 608.1s  608.101 search vision=no_observation camera=no_detection age_ms=38.02 h_m=1.571
+2026-12-24T15:27:32.173343+08:00 localhost.localdomain python3[47920]: 启动后 609.1s  609.130 search vision=no_observation camera=no_detection age_ms=68.45 h_m=1.567
+2026-12-24T15:27:33.199828+08:00 localhost.localdomain python3[47920]: 启动后 610.2s  610.157 search vision=no_observation camera=no_detection age_ms=43.83 h_m=1.561
+2026-12-24T15:27:34.229559+08:00 localhost.localdomain python3[47920]: 启动后 611.2s  611.187 search vision=no_observation camera=no_detection age_ms=22.31 h_m=1.562
+2026-12-24T15:27:35.255475+08:00 localhost.localdomain python3[47920]: 启动后 612.2s  612.212 search vision=no_observation camera=no_detection age_ms=53.84 h_m=1.579
+2026-12-24T15:27:36.283377+08:00 localhost.localdomain python3[47920]: 启动后 613.2s  613.240 search vision=no_observation camera=no_detection age_ms=31.54 h_m=1.574
+2026-12-24T15:27:37.309447+08:00 localhost.localdomain python3[47920]: 启动后 614.3s  614.266 search vision=no_observation camera=no_detection age_ms=60.56 h_m=1.571
+2026-12-24T15:27:38.332955+08:00 localhost.localdomain python3[47920]: 启动后 615.3s  615.290 search vision=no_observation camera=no_detection age_ms=33.17 h_m=1.569
+2026-12-24T15:27:39.361477+08:00 localhost.localdomain python3[47920]: 启动后 616.3s  616.317 search vision=no_observation camera=no_detection age_ms=64.05 h_m=1.570
+2026-12-24T15:27:40.383000+08:00 localhost.localdomain python3[47920]: 启动后 617.3s  617.340 search vision=no_observation camera=no_detection age_ms=36.69 h_m=1.570
+2026-12-24T15:27:41.405672+08:00 localhost.localdomain python3[47920]: 启动后 618.4s  618.362 search vision=no_observation camera=no_detection age_ms=60.71 h_m=1.556
+2026-12-24T15:27:42.422775+08:00 localhost.localdomain python3[47920]: 启动后 619.4s  619.379 search vision=no_observation camera=no_detection age_ms=25.66 h_m=1.543
+2026-12-24T15:27:43.450963+08:00 localhost.localdomain python3[47920]: 启动后 620.4s  620.407 search vision=no_observation camera=no_detection age_ms=56.12 h_m=1.555
+2026-12-24T15:27:43.754475+08:00 localhost.localdomain python3[47920]: 启动后 620.7s  VERTICAL phase=search PX4 与 LIO 高度不一致或超出垂直包线 trip=delta t=620.712513 px4_m=1.212394714 lio_m=1.562402010 diff_m=-0.350007295 az_mps2=-0.717249 vz_up_mps=-0.055462 bias_m=-0.345361
+2026-12-24T15:27:44.557704+08:00 localhost.localdomain python3[47920]: 启动后 621.5s  ULog 已结束 /home/nvidia/uav/logs/261224/search/large-site-152624/px4-1798097188296054144.ulg · 丢失 MAVLink 分片 6
+2026-12-24T15:27:44.925596+08:00 localhost.localdomain python3[48011]: Traceback (most recent call last):
+2026-12-24T15:27:44.925596+08:00 localhost.localdomain python3[48011]:   File "/home/nvidia/uav/taskmgr/flight.py", line 489, in <module>
+2026-12-24T15:27:44.926363+08:00 localhost.localdomain python3[48011]:     run(plan,args.inspect,args.observe,args.dry)
+2026-12-24T15:27:44.926363+08:00 localhost.localdomain python3[48011]:   File "/home/nvidia/uav/taskmgr/flight.py", line 410, in run
+2026-12-24T15:27:44.926526+08:00 localhost.localdomain python3[48011]:     ref=controller.step(now,origin[2]-pos.z,tof-t0,az,velocity_up=-pos.vz,lio_up=lio_up)
+2026-12-24T15:27:44.926891+08:00 localhost.localdomain python3[48011]:         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2026-12-24T15:27:44.926976+08:00 localhost.localdomain python3[48011]:   File "/home/nvidia/uav/taskmgr/kmgr.py", line 205, in step
+2026-12-24T15:27:44.927347+08:00 localhost.localdomain python3[48011]:     raise ValueError(
+2026-12-24T15:27:44.927433+08:00 localhost.localdomain python3[48011]: ValueError: PX4 与 LIO 高度不一致或超出垂直包线 trip=delta t=620.712513 px4_m=1.212394714 lio_m=1.562402010 diff_m=-0.350007295 az_mps2=-0.717249 vz_up_mps=-0.055462 bias_m=-0.345361
+2026-12-24T15:27:45.327191+08:00 localhost.localdomain python3[47920]: 启动后 622.3s  mission 进程退出 1

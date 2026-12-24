@@ -5,7 +5,7 @@ import numpy as np
 from rosbag2_py import SequentialReader, StorageOptions, ConverterOptions
 from cloud import unpack
 from route import clearance
-from pattern import PATROL, SWEEP
+from pattern import SWEEP
 
 
 def report(folder):
@@ -44,7 +44,7 @@ def report(folder):
     print('EX6 missing or blocked headings',np.sum(~np.isfinite(a)|(a<.8),axis=0))
     print('occupied XY cells at sensor height ±0.35 m',len(grid))
     print('uncertified: ground-level samples cannot verify flight-height corridors')
-    print('patrol and sweep nominal max axis',max(max(abs(z.real),abs(z.imag)) for z in PATROL+SWEEP))
+    print('sweep nominal max axis',max(max(abs(z.real),abs(z.imag)) for z in SWEEP))
 
 
 if __name__=='__main__':report(Path(sys.argv[1]))

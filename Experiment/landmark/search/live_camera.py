@@ -27,6 +27,9 @@ class LiveCamera:
     def __init__(self):
         self.pose = None
         self.samples = ()
+        self.last_skip = None
+        self.observation_reason = 'no_frame'
+        self.observation_age_s = None
         self.stopped = Event()
         cv.setNumThreads(1)
         self.thread = Thread(target=self._receive, daemon=True)
@@ -41,36 +44,59 @@ class LiveCamera:
                 with urlopen('http://127.0.0.1:8766/snapshot.jpg', timeout=.25) as response:
                     raw = response.read(2_000_001)
                 if len(raw) > 2_000_000:
+                    self.last_skip = (stamp, 'oversize')
                     continue
                 fingerprint = hashlib.sha256(raw).digest()
                 if fingerprint == previous:
+                    self.last_skip = (stamp, 'duplicate')
                     continue
                 previous = fingerprint
                 frame = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_REDUCED_COLOR_2)
                 if frame is None or frame.shape != (540, 960, 3):
+                    self.last_skip = (stamp, 'decode')
                     continue
                 target = None
-                if pose and 0 <= stamp-pose.stamp < .10 and pose.level:
+                if not pose:
+                    reason = 'no_pose'
+                elif not 0 <= stamp-pose.stamp < .10:
+                    reason = 'stale_pose'
+                elif not pose.level:
+                    reason = 'tilt_capture'
+                else:
                     found = detect(frame[::-1, ::-1], pose.height)
+                    reason = 'ok' if found else 'no_detection'
                     if found:
                         delta, angle = found
                         target = (pose.position + delta * cmath.exp(1j*pose.yaw), pose.yaw + angle)
-                self.samples = (*self.samples[-1:], (stamp, target))
+                self.samples = (*self.samples[-1:], (stamp, target, reason))
             except (OSError, HTTPException, ValueError, cv.error):
-                pass
+                self.last_skip = (stamp, 'error')
             finally:
-                self.stopped.wait(.055)
+                self.stopped.wait(max(0., .055 - (time.monotonic() - stamp)))
 
     def ready(self, now):
-        return any(0 <= now-stamp < .25 for stamp, _ in self.samples)
+        return any(0 <= now-s[0] < .25 for s in self.samples)
 
     def observation(self, pose):
+        # Snapshot the producer's immutable tuple once so age and reason refer
+        # to the same sample used by the controller.
+        samples = self.samples
+        sample = next((s for s in reversed(samples) if 0 <= pose.stamp-s[0] < .15), None)
+        latest = sample or (samples[-1] if samples else None)
+        self.observation_age_s = pose.stamp-latest[0] if latest else None
         if not pose.level:
+            self.observation_reason = 'tilt_now'
             return None
-        sample = next((s for s in reversed(self.samples) if 0 <= pose.stamp-s[0] < .15), None)
-        if sample is None or sample[1] is None:
+        if sample is None:
+            reason = 'no_frame' if not latest else ('future_frame' if latest[0] > pose.stamp else 'stale_frame')
+            skip = self.last_skip
+            if skip and skip[0] <= pose.stamp and (not latest or skip[0] > latest[0]):
+                reason += '/' + skip[1]
+            self.observation_reason = reason
             return None
-        stamp, target = sample
+        stamp, target, self.observation_reason = sample
+        if target is None:
+            return None
         position, yaw = target
         angle = yaw-pose.yaw
         return (stamp, (position-pose.position)*cmath.exp(-1j*pose.yaw),
