@@ -1,36 +1,39 @@
 # Kamome 飞行开发基线
 
-当前以 DJI M100 已验收的基础起降和 T 形地标任务为回归基线。2026-12-24 的地标实飞完成主动搜索、重捕、定点降落和落地上锁。[现行地标任务](landmark.kmgr) · [实飞记录](../logs/261224/search/success-e450/README.md)
+**2026-12-25 最新基线**。以二维码接续 T 形地标的成功实飞，以及单独的超时返航实飞，冻结当前导航和视觉降落行为。[验收记录](../logs/261225/vision-flight/README.md)
 
-| 能力 | 现行行为 |
-|---|---|
-| 基础起降 | [悬停任务](hover.kmgr) 从 0.8 m 起飞、定高 3 秒，交给 PX4 降落并确认落地上锁 |
-| 任务发布和遥控交接 | Taskmgr 发布并加载任务，飞手先拨 SA 解锁，再按就绪提示拨 SD 交接。软件默认 `bench`，机载实飞配置为 `flight` |
-| 定位与高度 | FAST-LIO2 提供水平定位和相对起飞高度。任务高度取 FAST-LIO2，PX4 提供设定点坐标和短时垂速，ToF 供遥测对照 |
-| 主动搜索 | 4 × 5 × 3 m 隔离网场近中心起飞，机头沿长边。搜索边界为 3.4 × 2.4 m，沿移动方向采用 0.8 m 水平净空门限 |
-| 定点降落 | 搜索高度 1.45 m。高处稳定确认 1.5 s 后降到 0.8 m，重新确认 1.5 s 后交给 PX4。下降阶段不重复判定对齐或视觉丢失。等待确认时允许保高回访最后确认位置 |
-| 故障复位 | 退出自动档、确认落地上锁，再按现行流程用两次 SA 低→高→低恢复待命 |
-| 实飞记录 | 每轮独立保存任务日志、K230 MJPEG 及帧时间表、雷达 MCAP 和 PX4 ULog。核对录制就绪和数据增量。地标基线实飞留有 ULog、任务日志及高度和电压 CSV |
+| 能力 | 标准入口 | 当前基线 |
+|---|---|---|
+| 基础起降 | [hover.kmgr](hover.kmgr) | 0.8 m 自动起飞、保持 3 s、PX4 降落及落地上锁 |
+| 自主搜寻 | [landmark.kmgr](landmark.kmgr) 或 [qr-then-landmark.kmgr](qr-then-landmark.kmgr) | 默认 4 × 5 × 3 m 隔离网场、近中心起飞、机头沿长边。机体中心限制在 3.4 × 2.4 m，水平净空门限 0.8 m。QR-T 在 1.0 m 双线扫掠，单独 T 形任务沿用 1.45 m |
+| 视觉引导降落 | 同上 | 连续六帧一致后保存场地坐标。接近时允许新帧限幅修正，失标仍按已锁定坐标对齐。到位且净空有效时直接交给 PX4，下降途中不再做视觉复核。QR-T 两段均实飞通过 |
+| 自主返航降落 | [qr-then-landmark.kmgr](qr-then-landmark.kmgr) | 未找到目标累计达到 120 s 时，保高返回整轮最初起飞点，满足净空和到位条件后降落上锁。路径受阻按现有联锁处置 |
+| 自动复飞 | 同上 | 首段正常目标降落上锁后连续停留至少 2 s，一次性自动解锁并开始 T 形搜索。保持首段遥控许可，无需再拨 SA 或 SD |
+| 定位与联录 | Taskmgr `flight` 工作流 | FAST-LIO2 提供水平定位和相对高度，PX4 提供设定点坐标与短时垂速，ToF 用于对照。每轮分别保存相机原始录像、帧表、雷达 MCAP、任务日志与 ULog |
 
-任务参数用 [API](../docs/API.kmsgh) 和对应任务文件核对。遥控联锁、故障接管和联录要求见[安全说明](../docs/SAFETY.md)及[协作规范](../AGENT.md)。
+本页记录实飞验证的任务行为。两段实验作为标准复现脚本保留。可独立组合的签名见 [API.kmsgh](../docs/API.kmsgh)，视觉能力的拆分见[基础指令设计](../docs/VISION-API.md)。
+
+QR-T 实飞验证了第二段自行搜索 T。缓存坐标优先直飞 T、扫掠航点耗尽提前返航的证据来自 Gazebo。两次实飞的落点尚未独立尺测。任意新视觉目标的换模接入按[模型契约设计](../docs/VISION-API.md)另行验收。
+
+基础起降和单独 T 形地标任务的历史实飞仍是回归依据。2026-12-24 的 T 形地标实飞使用当时的 0.8 m 复核策略。[历史 T 形验收](../logs/261224/search/success-e450/README.md) · [基础实飞](../logs/261210/README.md)
 
 ## 回归
 
 ```bash
 ./kamome check missions/hover.kmgr
 ./kamome check missions/landmark.kmgr
+./kamome check missions/qr-then-landmark.kmgr
 .venv-px4/bin/python -m unittest discover -s tests
 PYTHONPATH="$PWD/taskmgr:$PWD/temp/visionlib" \
     .venv-px4/bin/python -m unittest discover -s Experiment/landmark/search -p 'test_*.py'
 ./ptaskmgr --model missions/hover.kmgr
-GZ_IP=127.0.0.1 PYTHONPATH="$PWD/temp/visionlib" ./ptaskmgr --sitl missions/landmark.kmgr
 ```
 
-[二维码接续 T 形地标实验](../Experiment/preEX/QR-T/README.md)已通过 Gazebo 两段起降验证，实机验收待完成。
+视觉 Gazebo、锁定后断帧和返航分支命令见 [QR-T 验证说明](../Experiment/preEX/QR-T/README.md)。实机发布流程见[任务脚本](README.md)和[安全说明](../docs/SAFETY.md)。软件默认 `bench`，机载实飞配置为 `flight`。
 
-## 历史参考
+## 历史基线校验
 
-提交 `afc3222` 的基础起降实飞完成 0.8 m 起飞、连续定高 3.02 秒及落地上锁。当时由 PX4 相对高度闭环定高。原始文件摘要保存在 [baseline.sha256](baseline.sha256)，对应[历史验收日志](../logs/261210/README.md)。
+提交 `afc3222` 的基础起降实飞完成 0.8 m 起飞、连续定高 3.02 秒及落地上锁。当时由 PX4 相对高度闭环定高。原始摘要保存在 [baseline.sha256](baseline.sha256)。
 
 ```bash
 while read -r sum file; do

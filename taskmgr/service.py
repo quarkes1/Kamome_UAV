@@ -95,8 +95,16 @@ class Manager:
                 return
             self.recovery = None
             if code == 0:
-                self.log("SA 两次触发并上锁，恢复任务待命")
-                self.prepare()
+                try:
+                    (STORE / "mission.failed").unlink(missing_ok=True)
+                except OSError as exc:
+                    self.log(f"无法清除已复位任务的失败标记：{exc}")
+                else:
+                    self.error = None
+                    self.task = self.run = None
+                    self.detail = ""
+                    self.log("SA 两次触发并上锁，恢复任务待命")
+                    self.prepare()
             self.retry_recovery = now + 2
         elif now >= self.retry_recovery:
             self.retry_recovery = now + 2

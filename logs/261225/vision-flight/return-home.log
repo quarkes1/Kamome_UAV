@@ -1,0 +1,5 @@
+启动后 1112.1s  1112.103 search -> return_home target=None search=120.049s
+启动后 1112.3s  地标任务 return_home · 1.01 m · 19546 点 · mode=6 · 已解锁 · landed=2 · LIO 0.02,0.08,0.99 · PX4 -0.01,0.07 yaw=0.001 · flags=303 · ToF=124cm · SA/SD 2000/2000
+启动后 1122.6s  1122.592 return_home -> land target=home search=120.049s
+启动后 1127.8s  落地上锁已确认
+启动后 1127.8s  搜索超时，已返回最初起飞点并落地上锁，结束任务

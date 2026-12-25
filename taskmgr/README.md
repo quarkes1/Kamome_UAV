@@ -4,7 +4,7 @@ Taskmgr 是 KAMOME 唯一的上层任务调度中心。Jetson 用户服务开机
 
 ## 已验收任务
 
-标准入口为 [hover.kmgr](../missions/hover.kmgr) 和 [landmark.kmgr](../missions/landmark.kmgr)。地标实飞已验证主动搜索、重捕、FAST-LIO2 高度控制、0.8 m 交接及 PX4 降落上锁。日常发布使用原脚本，现场条件及超时行为见[任务说明](../missions/README.md#已验收入口)。每轮实飞单独开启相机与雷达联录，并核验 ULog。任务调用使用 [.kmgr 命令参考](../docs/API.kmsgh)。
+标准入口包括 [hover.kmgr](../missions/hover.kmgr)、[landmark.kmgr](../missions/landmark.kmgr) 及 [qr-then-landmark.kmgr](../missions/qr-then-landmark.kmgr)。最新实飞基线已验证自主搜寻、锁定坐标直接降落、两段自动复飞以及超时返航降落。[实飞记录](../logs/261225/vision-flight/README.md) · [视觉适配器接口](../docs/VISION-API.md)。日常发布使用原脚本，现场条件及超时行为见[任务说明](../missions/README.md#已验收入口)。每轮实飞单独开启相机与雷达联录，并核验 ULog。任务调用使用 [.kmgr 命令参考](../docs/API.kmsgh)。
 
 ## 部署
 
@@ -55,7 +55,7 @@ bash taskmgr/ctl status
 
 ## 自动任务状态
 
-发布或服务启动后自动加载的 mission 由板端独占飞控与雷达。此时 health 返回任务进程报告，不启动独立串口采样。running 只代表进程在更新，需另查 detail 中的等待条件、上锁状态和传感器状态。任务阶段变化写入用户服务日志。用 `./kamome watch` 查看实时状态和最近一轮起降时刻。失败暂停跨服务重启保留，按[双次 SA 恢复](../missions/README.md#任务失败后的遥控恢复)处理。正常任务具备真实爬升能力。已通过[自动起降实机验收](../logs/261210/README.md)。使用前核对[安全条件](../docs/SAFETY.md)。只有确认已上锁并隔离动力后，才可停止任务并执行 `./kamome clear` 撤销下次加载。
+运行中的 mission 由板端独占飞控与雷达。QR-T 单次任务只在明确发布后启动，服务重启和完成后均须重新发布。此时 health 返回任务进程报告，不启动独立串口采样。running 只代表进程在更新，需另查 detail 中的等待条件、上锁状态和传感器状态。任务阶段变化写入用户服务日志。用 `./kamome watch` 查看实时状态和最近一轮起降时刻。失败暂停跨服务重启保留，按[双次 SA 恢复](../missions/README.md#任务失败后的遥控恢复)处理。正常任务具备真实爬升能力。已通过[自动起降实机验收](../logs/261210/README.md)。使用前核对[安全条件](../docs/SAFETY.md)。只有确认已上锁并隔离动力后，才可停止任务并执行 `./kamome clear` 撤销下次加载。
 
 任务可选用 `KAMOME_ULOG_DIR` 录制 PX4 ULog。该功能使用飞行进程的既有串口，录制就绪纳入交接前检查。ToF 仅显示和记录。见[联录配置](../docs/SOFTWARE.md#px4-ulog-与传感器联录)。
 

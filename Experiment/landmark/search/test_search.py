@@ -52,57 +52,39 @@ class Tests(unittest.TestCase):
             self.assertEqual(s.landed_on,'in_place')
             self.assertTrue(SEARCH_SECONDS<=t<SEARCH_SECONDS+3)
     def test_lost(self):
-        self.assertEqual(self.scenario('lost')[0].landed_on,'in_place')
-    def test_descent_ignores_vision_until_handoff(self):
-        s=Search()
-        args=dict(path_clear=True,site_clear=True,below_clear=True)
-        fixed=None
-        handoff=None
-        for i in range(600):
-            t=i/20
-            was_descending=s.phase=='descend'
-            obs=None if was_descending else (t,-s.xy,0.)
-            s.update(t,s.xy,s.yaw,s.height,obs,**args)
-            if s.phase=='descend':
-                if fixed is None:
-                    fixed=(s.xy,s.yaw)
-                self.assertEqual((s.xy,s.yaw),fixed)
-            if was_descending and s.phase=='align':
-                handoff=t
-            if s.phase=='land':
-                break
-        self.assertEqual(s.landed_on,'book')
-        self.assertEqual(s.losses,0)
-        self.assertAlmostEqual(s.height,.8)
-        self.assertGreaterEqual(t-handoff,1.5)
+        self.assertEqual(self.scenario('lost')[0].landed_on,'book')
+    def test_direct_landing_and_no_visual_checks_after_handoff(self):
+        for altitude in (.8, 1., 1.45):
+            s=Search()
+            for i in range(6):
+                t=i/20
+                s.update(t,0j,0.,altitude,(t,0j,0.),
+                         path_clear=True,site_clear=False,below_clear=True)
+                self.assertEqual(s.phase,'search' if i<5 else 'land')
+            self.assertEqual(s.landed_on,'book')
+            self.assertEqual(s.height,altitude)
+            s.update(.30,0j,0.,altitude,None,
+                     path_clear=False,site_clear=False,below_clear=False)
+            self.assertEqual((s.phase,s.landed_on),('land','book'))
 
-    def test_descent_still_checks_clearance(self):
+    def test_landing_requires_clearance(self):
         s=Search()
-        s.phase='descend'
-        s.start=s.since=s.last=0.
-        s.update(.05,0j,0.,1.45,None,path_clear=True,site_clear=True,below_clear=False)
-        self.assertEqual(s.phase,'takeover')
-        self.assertEqual(s.height,1.45)
-
-    def test_at_handoff_needs_only_one_confirmation(self):
-        s=Search()
-        for i in range(80):
+        for i in range(6):
             t=i/20
-            s.update(t,s.xy,s.yaw,.8,(t,-s.xy,0.),
-                     path_clear=True,site_clear=True,below_clear=True)
-            self.assertNotEqual(s.phase,'descend')
-            if s.phase=='land':
-                break
-        self.assertEqual(s.landed_on,'book')
-        self.assertGreaterEqual(t,1.75)
-        self.assertLess(t,2.)
+            s.update(t,0j,0.,1.45,(t,0j,0.),
+                     path_clear=True,site_clear=False,below_clear=False)
+        self.assertEqual(s.phase,'align')
+        self.assertIsNone(s.landed_on)
+        s.update(.30,0j,0.,1.45,(.30,0j,0.),
+                 path_clear=True,site_clear=False,below_clear=True)
+        self.assertEqual(s.phase,'land')
 
     def test_repeated_loss_budget(self):
         s=Search()
         for i in range(2800):
             t=i/20
-            hit=(t,-s.xy,0) if i%12<8 else None
-            s.update(t,s.xy,s.yaw,s.height,hit,path_clear=True,site_clear=True,below_clear=True)
+            hit=(t,.33-.15j,0) if i%12<8 else None
+            s.update(t,0j,0.,s.height,hit,path_clear=True,site_clear=True,below_clear=True)
             if s.phase=='settle':break
         self.assertEqual(s.phase,'settle')
         self.assertAlmostEqual(s.search_time,SEARCH_SECONDS,places=5)

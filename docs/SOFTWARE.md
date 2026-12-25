@@ -21,7 +21,7 @@
 
 ## Taskmgr
 
-Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。已部署系统自检、MID-360 采集与自动任务。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位与 [Offboard 自动起降](../logs/261210/README.md)。视觉与规划尚未接入。
+Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开机启动。已部署系统自检、MID-360 采集与自动任务。[任务解释器](../missions/README.md)支持 FAST-LIO2 水平定位与 [Offboard 自动起降](../logs/261210/README.md)。现已接入实时 K230 视觉、双线扫掠、锁定坐标对齐和任务原点返航。
 
 - **进程调度**。Taskmgr 按任务依赖启动和停止驱动、定位、视觉、规划及飞控通信进程。ROS 2 负责节点间通信。Taskmgr 根据数据是否持续更新判断模块就绪，同时记录进程退出和数据超时的原因。
 - **控制调度**。Taskmgr 管理任务状态和控制权，同一时刻只允许一个任务向 Offboard 接口提交控制目标。PX4 保留实时飞控、遥控联锁和失联保护。开机或服务重启后加载已发布脚本并等待人工触发。存在失败标记时保持暂停。
@@ -47,7 +47,7 @@ Taskmgr 是 KAMOME 唯一的上层任务调度中心，随 Jetson Orin Nano 开�
 
 同一时间只运行一个任务。自检持续输出负载与心跳，手动停止。采集任务启动驱动并监视点云和 IMU 的递增时间戳，避免与手工驱动同时运行。15 秒内未就绪或就绪后 3 秒没有健康更新时停止进程组并报告故障。状态页保留最近 40 条事件，按开机后秒数显示。服务重启清空内存事件。无失败标记时加载任务并等待人工联锁，有失败标记时等待复位。自检与独立采集不会自行恢复。
 
-仅在确认飞控已上锁、电调动力已隔离后停止任务并重新部署。安装会重启服务，有已发布脚本时会自动加载。运行定位任务前需完成 [EX3 构建](../Experiment/EX3/README.md)。在笔记本项目根目录执行以下命令，板端需已有 ROS 工作区和雷达配置。安装启用用户级 systemd 服务及 linger，允许用户管理器在无人登录时运行。
+仅在确认飞控已上锁、电调动力已隔离后停止任务并重新部署。安装会重启服务。普通已发布脚本可能自动加载；QR-T 单次任务须明确重新发布。运行定位任务前需完成 [EX3 构建](../Experiment/EX3/README.md)。在笔记本项目根目录执行以下命令，板端需已有 ROS 工作区和雷达配置。安装启用用户级 systemd 服务及 linger，允许用户管理器在无人登录时运行。
 
 ```bash
 source config/local.env
@@ -62,7 +62,7 @@ tar cf - taskmgr | ssh -i "$JETSON_SSH_KEY" "$JETSON_HOST" 'cd ~/uav && tar xmf 
 2. 以 EX3 验证调度。保持动力断开，先启动 MID-360 驱动，确认点云和 IMU 时间戳连续，再启动 FAST-LIO2。记录静止漂移、已知距离移动误差、回到起点的误差、输出频率、延迟与资源占用。此阶段不向 PX4 注入定位或发送控制目标。
 3. 中断雷达数据，检查 Taskmgr 能报告定位失效。停止任务后确认相关进程退出。EX4 已验证静态融合，仍需核对已知位移、真实动态定位和人工接管。
 
-地标搜索与定点降落的日常入口是 [landmark.kmgr](../missions/landmark.kmgr)。当前组合已完成实机搜索、重捕和落地上锁，其验收范围见[实机记录](../logs/261224/search/success-e450/README.md)。本机校验与发布方式见[任务说明](../missions/README.md#已验收入口)。
+日常使用 [landmark.kmgr](../missions/landmark.kmgr) 或 [qr-then-landmark.kmgr](../missions/qr-then-landmark.kmgr)。最新两段实飞和超时返航见[验收记录](../logs/261225/vision-flight/README.md)。更换视觉目标的适配器和模型契约见[视觉接口](VISION-API.md)。本机校验与发布方式见[任务说明](../missions/README.md#已验收入口)。
 
 ### 任务日志
 
@@ -120,7 +120,7 @@ ros2 run livox_ros_driver2 livox_ros_driver2_node --ros-args \
 
 ## K230 下视 USB 图像
 
-[T 形地标搜索与录像](../Experiment/landmark/search/README.md) 已验证 Jetson 原始 MCAP 与逐帧视频联录，地面试录保存在 Jetson 的 ~/uav/logs/261223/search/ground04。只读 landmark_probe 使用虚拟运动反馈。[地标飞行任务](../missions/landmark.kmgr) 通过 Taskmgr 的 flight 入口使用实时 K230、PX4 和 MID-360 数据，起飞预检要求新相机帧，下降时视觉丢失触发重搜。
+[T 形地标搜索与录像](../Experiment/landmark/search/README.md) 已验证 Jetson 原始 MCAP 与逐帧视频联录，地面试录保存在 Jetson 的 ~/uav/logs/261223/search/ground04。只读 landmark_probe 使用虚拟运动反馈。[地标飞行任务](../missions/landmark.kmgr) 通过 Taskmgr 的 flight 入口使用实时 K230、PX4 和 MID-360 数据，起飞预检要求新相机帧，锁定后继续按场地坐标对齐，到位后直接交给 PX4 降落。
 
 [原地偏航录像及离线对时](../Experiment/landmark/README.md) 使用独立 MJPEG 接收进程。
 
@@ -138,7 +138,7 @@ Jetson 将 `~/uav/config/k230-camera` 加入 Python 模块路径，使用 [body_
 - 部署文件在 `config/k230-camera/`。将该目录放在 Jetson 的 `~/uav/config/`，运行 `bash setup/install-camera.sh` 按实际用户及检出路径安装 systemd 服务。用 `journalctl -u k230-camera.service` 查看接收状态。CanMV IDE 与接收服务共用串口，需切换到 IDE 时可先停止服务。[CanMV 图像接口](https://www.kendryte.com/k230_canmv/en/main/userguide/how_to_use_ide.html)
 
 - 笔记本已验证 USB 枚举为 CanMV CDC ACM，稳定设备名含 `Kendryte_CanMV`。当前固件通过 CanMV 帧缓冲传图，Jetson 端从上述 MJPEG 地址读图。
-- 2026-12-13 旧预览诊断曾返回空帧缓冲。部署上方的 USB MJPEG 采集后已获得实拍图像，整机取流约 30 FPS。任务内的 AprilTag 和视觉定位仍待验证。
+- 2026-12-13 旧预览诊断曾返回空帧缓冲。部署上方的 USB MJPEG 采集后已获得实拍图像，整机取流约 30 FPS。当时的任务内 AprilTag 与视觉定位尚未验证。
 - 板端可识别 AprilTag、颜色和其他目标。Yahboom 的 Jetson AprilTag 例程使用 USB 转 TTL，波特率 115200，发送像素边界框、标签 ID 和图像内旋转角。要用于米制相对定位，需用已知标签尺寸及实际采图分辨率下的内参标定，获取角点或经验证的相对位姿，再根据相机安装外参转换到机体坐标系。[Jetson 串口例程](https://www.yahboom.net/study/K230/15099/) · [AprilTag 板端例程](https://www.yahboom.net/study/K230/15018/)
 - Wi-Fi RTSP 为可选取流方案，帧率和端到端延迟待测。现行 Jetson 取流用上方的 USB MJPEG。[RTSP 例程](https://www.yahboom.net/study/K230/15065/)
 

@@ -118,7 +118,7 @@ def second_handover():
         assert qr_ack() in (None,0)
 
 
-def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1):
+def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1, cached_t=None):
     c=Vertical(plan,time.monotonic())
     phase=None
     next_log=0.
@@ -135,6 +135,8 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
         if plan.qr_offset is not None:
             from sitl_scene import QRScene
             camera_scene=(QRScene(g.log) if leg==1 else LandmarkScene('sequence',g.log))
+            if leg==2:
+                camera_scene.target, camera_scene.yaw = QRScene.t_position, QRScene.t_yaw
         else:
             camera_scene = LandmarkScene(os.getenv('KAMOME_LANDMARK_SITL', 'recovery'), g.log)
     route = route_type(plan, field_origin, field_yaw, c.start, g.log) if plan.route else None
@@ -143,6 +145,9 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
         route.yaw=wrap(g.yaw-field_yaw)
     if camera_scene:
         route.site_verified = plan.route[-1][1]
+        route.priority = cached_t
+        if camera_scene.scenario == 'retreat':
+            route.lane_search = True
         if plan.qr_offset is not None and leg==1:
             route.marker_offset=complex(*plan.qr_offset)
     chair = any(n=='orbit_front' for n,_ in plan.route)
@@ -150,6 +155,12 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
     if route:
         g.log(f'heading PX4={g.yaw} truth={heading0}')
     lower_since = None
+    priority_verified = False
+    timeout_case = os.getenv("KAMOME_QR_TIMEOUT") == "1" and plan.qr_offset is not None
+    exhausted_case = os.getenv("KAMOME_QR_EXHAUSTED") == "1" and plan.qr_offset is not None
+    fail_search = timeout_case or exhausted_case
+    dropout_case = os.getenv('KAMOME_VISION_DROP_AFTER_LOCK') == '1'
+    suppressed_frames = 0
     max_height_error = 0.
     while c.phase!='land':
         g.step()
@@ -201,7 +212,31 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
             if camera_scene:
                 assert inside_search_area(p) and h < 1.6
                 points = camera_scene.inputs(route, now, p, psi, h, points)
+                locked_search = getattr(route,'search',None)
+                if dropout_case and locked_search and locked_search.phase == 'align':
+                    route.observation = None
+                    route.observation_reason = 'stale_frame'
+                    suppressed_frames += 1
+                if fail_search:
+                    route.observation = None
+                search = getattr(route,'search',None)
+                if (exhausted_case and search and search.phase=='search'
+                        and now-search.start>4. and not route.retreat):
+                    import numpy as np
+                    delta=search.xy-p
+                    if abs(delta)>.03:
+                        search.lanes=(search.lanes[search.lane_index],complex(1.43,.53))
+                        search.lane_index=0
+                        direction=delta/abs(delta)*cmath.exp(-1j*psi)
+                        rays=np.array([direction*distance*cmath.exp(1j*angle)
+                                       for distance in (.76,-1.3) for angle in (-.02,0,.02)])
+                        points=np.concatenate((points,np.array([-rays.real,rays.imag,np.zeros(6)])),axis=1)
             ref = route.update(now,c,g.local[:2],g.yaw,points,c.h,ref)
+            search = getattr(route,'search',None)
+            if cached_t is not None and search and search.priority is not None and not priority_verified:
+                assert search.phase=='search' and abs(search.xy-cached_t)<abs(p-cached_t)
+                priority_verified = True
+                g.log(f'second leg travels toward cached T at height={h:.3f}')
             x,y,angle = route.target
             # Undo the injected local-frame offset at the simulator interface.
             g.goal=(x,y,origin[2]-ref-drift,angle)
@@ -224,9 +259,20 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
             phase=c.phase
             g.log(f'{phase} height={h} peak={peak} points={len(cloud)} camera={len(image)}')
     nan=float('nan')
+    if dropout_case:
+        assert suppressed_frames >= 3 and route.search.landed_on == 'book'
+        g.log(f'verified locked approach and landing without {suppressed_frames} subsequent camera frames')
     if plan.qr_offset is not None:
-        assert route.search.landed_on=='book'
-        if leg==1:
+        if fail_search:
+            assert route.search.landed_on=='home'
+            assert (route.search.search_time>=120.) == timeout_case
+            g.log(f'QR search ended after {route.search.search_time:.3f}s; handoff at home')
+        else:
+            assert route.search.landed_on=='book'
+        assert peak <= 1.10, f'one-metre search overshoot: {peak:.3f}'
+        if leg==2:
+            assert priority_verified and route.retreat is None
+        if leg==1 and not fail_search:
             qr_command(AUTHORIZE)
             assert g.wait(3,lambda:qr_ack() is not None) and qr_ack()==0, 'QR landing ticket denied'
     g.link.mav.command_long_send(*g.target,g.m.MAV_CMD_NAV_LAND,0,0,0,0,nan,nan,nan,0)
@@ -243,11 +289,13 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
     assert g.wait(2,lambda:g.landed_state==1)
     if route:
         if camera_scene:
+            if camera_scene.scenario == 'retreat':
+                assert camera_scene.retreat_verified and route.search.landed_on == 'book'
             if camera_scene.scenario == 'height-drift':
                 assert max_height_error > .35 and route.search.landed_on == 'book'
                 g.log(f'raw vertical discrepancy peaked at {max_height_error:.3f} m')
             position = (complex(*g.pose[:2])-complex(*start_xy))*cmath.exp(-1j*heading0)
-            error = abs(position-camera_scene.target-route.marker_offset)
+            error = abs(position) if fail_search else abs(position-camera_scene.target-route.marker_offset)
             yaw_error = abs(wrap(true_yaw()-heading0-camera_scene.yaw))
             g.log(f'final yaw error={math.degrees(yaw_error):.2f}')
         else:
@@ -255,17 +303,29 @@ def run_leg(plan, origin, field_origin, start_xy, heading0, field_yaw, *, leg=1)
         g.log(f'landed error={error:.4f}')
         assert error < .15
     g.log(f'lock height={g.height()} peak={peak} max_xy={max_xy:.3f} points={len(cloud)} camera={len(image)}')
+    if plan.qr_offset is not None and leg==1 and not fail_search:
+        assert camera_scene.cached_t is not None and abs(camera_scene.cached_t-camera_scene.t_position)<.12
+        if os.getenv('KAMOME_QR_YOLO_ONNX'):
+            heights = camera_scene.yolo_lock_heights
+            assert heights and min(heights)>.90 and h>.90
+            g.log(f'YOLO proposals with QR corner verification at direct handoff, {len(heights)} frames')
+        return camera_scene.cached_t
 
 
 def run(plan):
     origin=first_handover(plan)
     field_origin,start_xy=origin[:2],g.pose[:2]
     heading0,field_yaw=true_yaw(),g.yaw
-    run_leg(plan,origin,field_origin,start_xy,heading0,field_yaw)
+    cached_t=run_leg(plan,origin,field_origin,start_xy,heading0,field_yaw)
     if plan.qr_offset is not None:
+        if any(os.getenv(k)=="1" for k in ("KAMOME_QR_TIMEOUT","KAMOME_QR_EXHAUSTED")):
+            qr_command(REARM)
+            assert g.wait(3,lambda:qr_ack() is not None) and qr_ack()!=0 and not g.mode()[0]
+            g.log('timeout return landed and automatic rearm denied')
+            return
         origin=second_handover()
         g.base_z=g.pose[2]
-        run_leg(plan,origin,field_origin,start_xy,heading0,field_yaw,leg=2)
+        run_leg(plan,origin,field_origin,start_xy,heading0,field_yaw,leg=2,cached_t=cached_t)
         qr_command(REARM)
         assert g.wait(3,lambda:qr_ack() is not None) and qr_ack()!=0 and not g.mode()[0]
         g.log('duplicate rearm denied after final touchdown')

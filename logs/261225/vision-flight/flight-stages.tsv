@@ -1,0 +1,27 @@
+jetson_monotonic_s	state	detail
+779.163	starting	-
+780.791	running	等待数据 · landed=1 · PX4 0.71,-2.98 yaw=0.076 · ToF=16cm · SA/SD 999/999
+781.601	running	等待 cloud,imu,lio · mode=2 · 已上锁 · landed=1 · PX4 0.71,-2.98 yaw=0.077 · flags=165 · ToF=16cm · SA/SD 999/999
+784.638	running	等待 lio · mode=2 · 已上锁 · landed=1 · PX4 0.71,-2.98 yaw=0.077 · flags=165 · ToF=16cm · SA/SD 999/999
+786.259	running	禁止起飞 · 定位无效 · mode=2 · 已上锁 · landed=1 · LIO 0.01,0.00,-0.01 · PX4 -0.01,-0.00 yaw=0.077 · flags=165 · ToF=16cm · SA/SD 999/999
+786.866	running	等待人工档、上锁、低油门和稳定地面 · mode=2 · 已上锁 · landed=1 · LIO 0.01,-0.00,-0.01 · PX4 -0.01,-0.00 yaw=0.077 · flags=431 · ToF=16cm · SA/SD 999/999
+787.677	running	等待 SA 人工解锁 · mode=2 · 已上锁 · landed=1 · LIO 0.01,0.00,-0.01 · PX4 -0.01,-0.01 yaw=0.077 · flags=431 · ToF=16cm · SA/SD 999/999
+862.277	running	预发送零速度 · mode=2 · 已解锁 · landed=1 · LIO 0.02,-0.00,-0.01 · PX4 -0.02,0.00 yaw=0.075 · flags=431 · ToF=16cm · SA/SD 2000/999
+864.511	running	允许 SD 低→高 · mode=2 · 已解锁 · landed=1 · LIO 0.02,-0.00,-0.01 · PX4 -0.01,-0.00 yaw=0.075 · flags=431 · ToF=16cm · SA/SD 2000/999
+867.748	running	takeoff · 0.00 m · 19130 点 · mode=6 · 已解锁 · landed=1 · LIO 0.02,-0.00,-0.01 · PX4 -0.01,-0.00 yaw=0.075 · flags=431 · ToF=16cm · SA/SD 2000/2000
+875.455	running	hold · 0.77 m · 19178 点 · mode=6 · 已解锁 · landed=2 · LIO 0.10,0.08,0.76 · PX4 -0.09,0.06 yaw=0.065 · flags=303 · ToF=97cm · SA/SD 2000/2000
+878.507	running	altitude_to · 0.86 m · 19107 点 · mode=6 · 已解锁 · landed=2 · LIO 0.08,-0.01,0.85 · PX4 -0.05,-0.03 yaw=0.083 · flags=303 · ToF=105cm · SA/SD 2000/2000
+879.930	running	hold · 1.02 m · 19249 点 · mode=6 · 已解锁 · landed=2 · LIO 0.04,0.02,1.02 · PX4 -0.03,-0.02 yaw=0.092 · flags=303 · ToF=122cm · SA/SD 2000/2000
+882.365	running	地标任务 search · 1.09 m · 19953 点 · mode=6 · 已解锁 · landed=2 · LIO 0.05,0.09,1.08 · PX4 -0.04,0.07 yaw=0.085 · flags=303 · ToF=130cm · SA/SD 2000/2000
+882.972	running	地标任务 align · 1.12 m · 19259 点 · mode=6 · 已解锁 · landed=2 · LIO 0.01,0.07,1.11 · PX4 0.02,0.04 yaw=0.076 · flags=303 · ToF=131cm · SA/SD 2000/2000
+890.075	running	land · 1.13 m · 20062 点 · mode=6 · 已解锁 · landed=2 · LIO -0.01,1.01,1.11 · PX4 -0.05,0.98 yaw=0.077 · flags=303 · ToF=129cm · SA/SD 2000/2000
+890.682	running	等待落地自动上锁 · mode=1540 · 已解锁 · landed=4 · LIO -0.01,1.02,0.89 · PX4 -0.06,0.99 yaw=0.081 · flags=303 · ToF=117cm · SA/SD 2000/2000
+896.973	running	第一段落地上锁，等待自动复飞 · mode=6 · 已上锁 · landed=1 · LIO 0.02,1.11,-0.01 · PX4 -0.08,1.10 yaw=0.070 · flags=431 · ToF=14cm · SA/SD 2000/2000
+899.204	running	takeoff · 0.00 m · 19941 点 · mode=6 · 已解锁 · landed=1 · LIO 0.02,1.11,-0.01 · PX4 -0.09,1.11 yaw=0.071 · flags=431 · ToF=14cm · SA/SD 2000/2000
+906.905	running	hold · 0.75 m · 19771 点 · mode=6 · 已解锁 · landed=2 · LIO 0.20,1.25,0.75 · PX4 -0.26,1.21 yaw=0.069 · flags=303 · ToF=97cm · SA/SD 2000/2000
+909.948	running	altitude_to · 0.85 m · 20054 点 · mode=6 · 已解锁 · landed=2 · LIO 0.02,1.22,0.84 · PX4 -0.10,1.19 yaw=0.072 · flags=303 · ToF=107cm · SA/SD 2000/2000
+911.571	running	hold · 1.00 m · 19939 点 · mode=6 · 已解锁 · landed=2 · LIO 0.03,1.19,1.00 · PX4 -0.09,1.17 yaw=0.075 · flags=303 · ToF=123cm · SA/SD 2000/2000
+913.803	running	地标任务 search · 1.07 m · 20057 点 · mode=6 · 已解锁 · landed=2 · LIO 0.08,1.13,1.07 · PX4 -0.13,1.10 yaw=0.090 · flags=303 · ToF=123cm · SA/SD 2000/2000
+919.883	running	地标任务 align · 1.07 m · 19958 点 · mode=6 · 已解锁 · landed=2 · LIO -1.18,0.61,1.06 · PX4 1.17,0.68 yaw=-0.008 · flags=303 · ToF=126cm · SA/SD 2000/2000
+926.978	running	等待落地自动上锁 · mode=6 · 已解锁 · landed=4 · LIO -1.14,0.94,1.05 · PX4 1.08,1.00 yaw=-0.040 · flags=303 · ToF=124cm · SA/SD 2000/2000
+933.866	idle	-

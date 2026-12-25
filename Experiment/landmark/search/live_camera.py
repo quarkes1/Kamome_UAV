@@ -24,10 +24,16 @@ class Pose:
 
 
 class LiveCamera:
-    def __init__(self, detector=detect):
+    def __init__(self, detector=detect, *, survey_t=False):
         self.detector = detector
+        self.initial_detector = detector
         self.detector_lock = Lock()
         self.pose = None
+        self.survey_t = survey_t
+        if survey_t:
+            from qr_cycle import remember_t
+            self.remember_t = remember_t
+        self.t_samples = ()
         self.samples = ()
         self.last_skip = None
         self.observation_reason = 'no_frame'
@@ -40,12 +46,15 @@ class LiveCamera:
     def select_detector(self, detector):
         with self.detector_lock:
             self.detector = detector
+            self.survey_t = False
             self.samples = ()
             self.last_skip = None
 
     def _receive(self):
         previous = None
         previous_detector = None
+        skip_yolo = False
+        last_t_survey = -math.inf
         while not self.stopped.is_set():
             stamp = time.monotonic()
             pose = self.pose
@@ -53,6 +62,7 @@ class LiveCamera:
             if previous_detector is not detector:
                 previous = None
                 previous_detector = detector
+                skip_yolo = False
             try:
                 with urlopen('http://127.0.0.1:8766/snapshot.jpg', timeout=.25) as response:
                     raw = response.read(2_000_001)
@@ -64,7 +74,8 @@ class LiveCamera:
                     self.last_skip = (stamp, 'duplicate')
                     continue
                 previous = fingerprint
-                frame = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_REDUCED_COLOR_2)
+                encoded = np.frombuffer(raw, np.uint8)
+                frame = cv.imdecode(encoded, cv.IMREAD_REDUCED_COLOR_2)
                 if frame is None or frame.shape != (540, 960, 3):
                     self.last_skip = (stamp, 'decode')
                     continue
@@ -76,7 +87,21 @@ class LiveCamera:
                 elif not pose.level:
                     reason = 'tilt_capture'
                 else:
-                    found = detector(frame[::-1, ::-1], pose.height)
+                    oriented = frame[::-1, ::-1]
+                    found = None
+                    if hasattr(detector, 'candidate_regions'):
+                        # Recover acquisition cadence after an over-budget frame.
+                        regions = (detector.display_regions(oriented) if skip_yolo
+                                   else detector.candidate_regions(oriented))
+                        if regions:
+                            native = cv.imdecode(encoded, cv.IMREAD_COLOR)
+                            if native is not None and native.shape == (1080, 1920, 3):
+                                found = detector.detect_display(native[::-1, ::-1], oriented, pose.height,
+                                                                regions=regions)
+                    if found is None and (not hasattr(detector, 'candidate_regions')
+                                          or time.monotonic()-stamp < .10):
+                        found = detector(oriented, pose.height)
+                    skip_yolo = not skip_yolo and time.monotonic()-stamp >= .12
                     reason = 'ok' if found else 'no_detection'
                     if found:
                         delta, angle = found
@@ -84,6 +109,17 @@ class LiveCamera:
                 with self.detector_lock:
                     if self.detector is detector:
                         self.samples = (*self.samples[-1:], (stamp, target, reason))
+                t_target = None
+                t_due = self.survey_t and stamp-last_t_survey >= .10 and time.monotonic()-stamp < .10
+                if t_due and reason in ('ok', 'no_detection'):
+                    last_t_survey = stamp
+                    t_hit = detect(frame[::-1, ::-1], pose.height)
+                    if t_hit:
+                        t_target = pose.position + t_hit[0]*cmath.exp(1j*pose.yaw)
+                with self.detector_lock:
+                    if self.detector is detector:
+                        if t_due and self.survey_t:
+                            self.t_samples = self.remember_t(self.t_samples, stamp, t_target)
             except (OSError, HTTPException, ValueError, cv.error):
                 self.last_skip = (stamp, 'error')
             finally:
@@ -120,3 +156,5 @@ class LiveCamera:
     def close(self):
         self.stopped.set()
         self.thread.join(.5)
+        if not self.thread.is_alive() and hasattr(self.initial_detector, 'close'):
+            self.initial_detector.close()

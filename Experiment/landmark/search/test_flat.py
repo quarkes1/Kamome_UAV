@@ -19,7 +19,7 @@ def run(case):
         t=i*.05
         route.cloud_stamp=t-(.4 if case=='stale' else 0)
         c.h=route.height
-        if case=='book' and (not hasattr(route, 'search') or route.search.phase!='descend'):
+        if case=='book':
             route.observation=(t,-route.xy,0.)
         else:
             route.observation=None
@@ -35,7 +35,7 @@ class FlatTests(unittest.TestCase):
         phases,goal,status=run('book')
         self.assertEqual((goal,status),('book','land'))
         self.assertNotIn('recover',phases)
-        self.assertEqual(phases.count('descend'),1)
+        self.assertNotIn('descend',phases)
     def test_timeout(self):
         self.assertEqual(run('flat')[1:],('in_place','land'))
         self.assertEqual(run('unknown')[0][-1],'takeover')

@@ -9,6 +9,33 @@ from qr_marker import QRMarker
 
 
 class QRTests(unittest.TestCase):
+    def test_yolo_proposal_maps_letterbox_back_to_camera(self):
+        from qr_yolo import QRProposal
+
+        class Prediction:
+            size = 416
+
+            def __call__(self, image):
+                assert image.shape == (1, 3, 416, 416)
+                return np.array([[[208], [208], [26], [26], [.90]]], np.float32)
+
+        boxes = QRProposal(Prediction())(np.zeros((540, 960, 3), np.uint8))
+        self.assertEqual(len(boxes), 1)
+        x0,y0,x1,y1 = boxes[0]
+        self.assertAlmostEqual((x0+x1)/2, 480, delta=1)
+        self.assertAlmostEqual((y0+y1)/2, 270, delta=1)
+
+    def test_native_display_at_search_and_handoff_heights(self):
+        from types import SimpleNamespace
+        from sitl_scene import QRScene
+
+        scene = QRScene(lambda message: None)
+        route = SimpleNamespace()
+        for height in (1.0, .80):
+            scene.inputs(route, height, scene.target, 0., height, np.zeros((3, 100)))
+            self.assertIsNotNone(route.observation)
+            self.assertLess(abs(route.observation[1]), .02)
+
     def test_known_qr_geometry(self):
         code=cv.QRCodeEncoder_create().encode('KAMOME-TEST-ONLY')
         frame=np.full((540,960,3),140,np.uint8)

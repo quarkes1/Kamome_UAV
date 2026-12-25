@@ -2,7 +2,7 @@
 lidar_init();
 takeoff(0.8m);
 hold(3s);
-altitude_to(1.45m);
+altitude_to(1m);
 hold(2s);
 qr_then_landmark(0m, 0m);
 land();

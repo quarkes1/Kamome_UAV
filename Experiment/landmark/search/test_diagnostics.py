@@ -75,72 +75,45 @@ class Diagnostics(unittest.TestCase):
             self.assertIsNone(cam.observation(Pose(10.05,0j,0.,1.,True)))
             self.assertEqual(cam.observation_reason, reason)
 
-    def test_recovery_log(self):
-        for obs,reason in [(None,'no_observation'), ((1.,.13j,0.),'target_gate dxy_m=0.13000'),
-                           ((1.,0j,.19),'dyaw_rad=0.19000'), ((1.,1.26j,0.),'target_bounds'),
-                           ((.7,0j,0.),'sample_age')]:
-            events = []
-            plan = SimpleNamespace(height=1.45,route=[('landmark_search',True)])
-            r = FlatRoute(plan,(0,0),0.,.95,events.append)
-            s = r.search = Search()
-            s.phase, s.start, s.since = 'align', 0., .5
-            s.target, s.angle, s.last_seen = 0j, 0., .7
-            r.cloud_stamp, r.observation = 1., obs
-            r.observation_reason = 'ok' if obs else 'stale_frame'
-            r.observation_age_s = .003 if obs else .300
-            pts = np.array([[2.]*150,[0.]*150,[0.]*150])
-            c = SimpleNamespace(phase='route')
-            r.update(1., c, (0.,0.), 0., pts, 1.45, 1.45)
-            self.assertEqual((s.phase, r.height, c.phase), ('recover',1.45,'route'))
-            self.assertEqual(len(events),1)
-            self.assertIn('align -> recover', events[0])
-            self.assertIn(reason, events[0])
-            self.assertLess(len(events[0]),240)
-            if not obs:
-                self.assertIn('camera=stale_frame age_ms=300.00', events[0])
-
-    def test_stale_frame_holds_then_resumes_or_recovers(self):
-        for resume in (True, False):
-            s = Search()
-            s.phase, s.start, s.since, s.last = 'align', 0., .5, 1.1
-            s.target, s.angle, s.last_seen = 0j, 0., 1.
-            s.samples = [(0j, 0.)]*6
-            s.stable = .9
-            args = dict(path_clear=True,site_clear=True,below_clear=True)
-            s.update(1.17,0j,0.,1.45,None,camera_stale=True,**args)
-            self.assertEqual((s.phase,s.height,s.stable),('align',1.45,None))
-            if resume:
-                s.update(1.22,0j,0.,1.45,(1.21,0j,0.),**args)
-                self.assertEqual(s.phase,'align')
-                self.assertAlmostEqual(s.height,1.45)
-            else:
-                s.update(1.25,0j,0.,1.45,None,camera_stale=True,**args)
-                self.assertEqual(s.phase,'recover')
-
-    def test_loss_revisits_anchor_at_held_height(self):
+    def test_dropout_after_lock_keeps_moving_to_saved_center(self):
         s = Search()
-        s.phase, s.start, s.since, s.last = 'align', 0., .5, .95
-        s.target, s.angle, s.last_seen = .30j, 0., .9
-        args = dict(path_clear=True,site_clear=True,below_clear=True)
-        s.update(1.,0j,0.,1.2,None,**args)
-        self.assertEqual(s.phase,'recover')
-        self.assertAlmostEqual(s.xy.imag,.005)
-        self.assertEqual(s.height,1.2)
-        for i in range(1,21):
-            s.update(1.+i*.05,s.xy,0.,1.2,None,**args)
-        self.assertAlmostEqual(s.xy.imag,.105)
-        self.assertIsNone(s.probe_since)
-        self.assertEqual(s.height,1.2)
+        options = dict(path_clear=True,site_clear=False,below_clear=True)
+        for i in range(6):
+            t=i*.05
+            s.update(t,0j,0.,1.45,(t,.3j,0.),**options)
+        self.assertEqual(s.phase,'align')
+        self.assertEqual(s.locked_target,.3j)
+        for i in range(6,70):
+            s.update(i*.05,s.xy,0.,1.45,None,camera_stale=True,**options)
+            if s.phase=='land':
+                break
+        self.assertEqual((s.phase,s.landed_on),('land','book'))
+        self.assertLess(abs(s.xy-.3j),.045)
+
+    def test_bad_correction_and_missing_frames_do_not_move_lock(self):
+        s = Search()
+        options = dict(path_clear=True,site_clear=False,below_clear=False)
+        for i in range(6):
+            t=i*.05
+            s.update(t,0j,0.,1.,(t,.3j,0.),**options)
+        for i in range(6,14):
+            t=i*.05
+            s.update(t,0j,0.,1.,(t,.41j,0.),**options)
+        self.assertEqual(s.phase,'align')
+        self.assertEqual(s.target,.3j)
+        s.update(.75,.3j,0.,1.,None,**options)
         self.assertIsNone(s.landed_on)
+        s.update(.80,.3j,0.,1.,None,path_clear=False,site_clear=False,below_clear=True)
+        self.assertEqual(s.phase,'takeover')
 
     def test_phase_timeout_and_reuse(self):
         s = Search()
         s.phase, s.start, s.since = 'align', 0., .5
         s.target, s.angle, s.last_seen = 0j, 0., 22.4
         args = dict(path_clear=True,site_clear=True,below_clear=True)
-        s.update(22.45,0j,0.,1.45,(22.4,0j,0.),**args)
-        self.assertEqual((s.phase,s.observation_result),('align',None))
-        s.update(22.55,0j,0.,1.45,(22.54,0j,0.),**args)
+        s.update(22.45,.2j,0.,1.45,(22.4,0j,0.),**args)
+        self.assertEqual((s.phase,s.observation_result),('align','not_new'))
+        s.update(22.55,.2j,0.,1.45,(22.54,-.2j,0.),**args)
         self.assertEqual((s.phase,s.observation_result),('recover','phase_timeout'))
 
 

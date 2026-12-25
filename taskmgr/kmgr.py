@@ -134,10 +134,11 @@ def parse(source):
     if 'orbit_front' in names:
         if names.count('orbit_front') != 1 or names[-3] != 'orbit_front' or 'move_to' in names:
             raise ValueError('绕行必须从起点开始，完成后直接降落')
-    if 'landmark_search' in names and (
-            names[3:-2] != ['altitude_to', 'hold', 'landmark_search']
-            or calls[1][1] != .8 or route[0][1] != (1.45, .8)):
-        raise ValueError('地标搜索要求从起点起飞至 0.8 m、保持、升至 1.45 m、保持，再搜索和降落')
+    if 'landmark_search' in names:
+        allowed_heights = ((1., .8), (1.45, .8)) if qr_offset is not None else ((1.45, .8),)
+        if (names[3:-2] != ['altitude_to', 'hold', 'landmark_search']
+                or calls[1][1] != .8 or route[0][1] not in allowed_heights):
+            raise ValueError('地标任务要求从起点起飞至 0.8 m、保持、升至任务规定的搜索高度、保持，再搜索和降落')
     return Plan(calls[1][1], calls[2][1], route, qr_offset)
 
 

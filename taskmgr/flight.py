@@ -100,6 +100,8 @@ def run(plan, inspect=False, observe=False, dry=False):
     bench_done = False
     qr_mission = plan.qr_offset is not None and not (inspect or observe or dry)
     leg = 1
+    cached_t = None
+    cached_t_stamp = None
     qr_ack = None
     last_qr_request = -math.inf
     restart = None
@@ -159,7 +161,7 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if qr_mission:
                     from qr_marker import QRMarker
                     from marker import detect as detect_t
-                    camera = LiveCamera(QRMarker())
+                    camera = LiveCamera(QRMarker(), survey_t=True)
                 else:
                     camera = LiveCamera()
             try:
@@ -310,6 +312,9 @@ def run(plan, inspect=False, observe=False, dry=False):
                 route=FlatRoute(plan,field_origin,field_yaw,now,lambda msg: print(msg,flush=True))
                 route.xy=(complex(*origin[:2])-route.origin)/route.rotation
                 route.yaw=math.remainder(data['ATTITUDE'].yaw-field_yaw,2*math.pi)
+                route.priority = cached_t
+                if cached_t is not None:
+                    print(f'第二段优先前往已观测 T 形地标附近 {cached_t.real:.3f},{cached_t.imag:.3f}',flush=True)
                 camera.select_detector(detect_t)
                 restart=None
                 landing=None
@@ -321,7 +326,11 @@ def run(plan, inspect=False, observe=False, dry=False):
                 if fresh('HEARTBEAT',1.6) and on_ground and not armed:
                     print('落地上锁已确认',flush=True)
                     if qr_mission:
-                        if getattr(getattr(route,'search',None),'landed_on',None)!='book':
+                        touchdown_target = getattr(getattr(route,'search',None),'landed_on',None)
+                        if touchdown_target == 'home':
+                            print('搜索超时，已返回最初起飞点并落地上锁，结束任务',flush=True)
+                            return
+                        if touchdown_target!='book':
                             raise RuntimeError('本段未在已确认目标处交接，结束接续任务')
                         if leg==1:
                             if qr_ack!=m.MAV_RESULT_ACCEPTED or not fresh('LOCAL_POSITION_NED',.35):
@@ -514,6 +523,16 @@ def run(plan, inspect=False, observe=False, dry=False):
                     route.observation = camera.observation(pose)
                     route.observation_reason = camera.observation_reason
                     route.observation_age_s = camera.observation_age_s
+                    if qr_mission and leg == 1 and controller.phase == 'route' and plan.route[route.index][0] == 'landmark_search':
+                        from pattern import inside_search_area
+                        samples = camera.t_samples
+                        if len(samples)==6 and samples[-1][0]!=cached_t_stamp and 0<=now-samples[-1][0]<.20:
+                            cached_t_stamp = samples[-1][0]
+                            candidate = (sum(pos for _,pos in samples)/len(samples)-route.origin)/route.rotation
+                            if inside_search_area(candidate):
+                                if cached_t is None:
+                                    print(f'已记录 T 形地标 {candidate.real:.3f},{candidate.imag:.3f}',flush=True)
+                                cached_t = candidate
                 ref = route.update(now,controller,(pos.x,pos.y),att.yaw,data['points'],controller.h,ref)
             if height_log is not None:
                 try:

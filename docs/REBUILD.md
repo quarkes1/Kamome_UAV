@@ -48,6 +48,8 @@ ros2 interface show livox_ros_driver2/msg/CustomMsg
 
 - 将 MID-360 与 Jetson 的独立有线网口直连。为 Jetson 该网口设置和实物雷达同子网的静态 IPv4，且该连接不设默认路由。运行 `python3 setup/mid360-config.py <Jetson雷达口IP> <雷达IP>` 生成本地 `config/mid360.json`。用 [软件文档](SOFTWARE.md#mid-360-数据采集) 中的命令启动驱动。开发机可用 `./livoxviewer2/Viewer2_2.6.2_Linux/JetsonPreview.sh --check` 验收收到有效点云。
 - 若接入 K230，在 Jetson 执行 `bash setup/install-camera.sh`。一块 CanMV 时自动识别稳定设备名，多块时用接收脚本的 `--device` 指定。用 `curl -f http://127.0.0.1:8766/snapshot.jpg --output /tmp/k230-check.jpg` 验收。实时图像地址及本机 SSH 转发见 [K230 下视 USB 图像](SOFTWARE.md#k230-下视-usb-图像)。相机固件使用已验证的 Yahboom CanMV 1.8，摄像采集脚本由 Jetson 下发。
+
+QR-T 复建还需同版本的 PX4 一次性复飞固件和二维码 YOLO 权重。飞控板号为 1013。验收使用板端生成的 TensorRT 引擎，通过 Taskmgr 用户服务的 `KAMOME_QR_YOLO_ENGINE` 指向引擎文件。模型和实物日志保留在各自设备，本仓库不含权重。沿用本机已保存的权重及构建记录，核验板端模型哈希、独立视频回放和固件能力查询后再发布。现行模型与下一阶段通用目标的边界见[视觉接口](VISION-API.md)。
 - 飞控正常 USB 模式用 `ls -l /dev/serial/by-id/` 识别 NxtPX4 串口。整机用 `./kamome health` 查看飞控和雷达状态。独立姿态台架需要释放设备并按 [EX1 条件](../Experiment/EX1/README.md)操作。
 
 ## 实物备份与实验恢复

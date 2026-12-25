@@ -7,6 +7,14 @@ AUTHORIZE = 1
 REARM = 2
 
 
+def remember_t(samples, stamp, target):
+    if target is None:
+        return ()
+    if samples and (stamp-samples[-1][0] > .30 or abs(target-samples[-1][1]) > .08):
+        samples = ()
+    return (*samples[-5:], (stamp, target))
+
+
 @dataclass
 class GroundRestart:
     locked_at: float
