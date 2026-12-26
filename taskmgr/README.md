@@ -1,14 +1,25 @@
-# Taskmgr
+# Taskmgr 机载服务
 
-Taskmgr 是 KAMOME 唯一的上层任务调度中心。Jetson 用户服务开机加载已发布的[任务脚本](../missions/README.md)。仅接受函数调用语法的 `.kmgr` 文件。升级后旧语法任务无法启动，需重新发布。无脚本时空闲，有失败标记时暂停。每次运行一个任务。调试机通过 SSH 访问用户私有套接字。
+Taskmgr 是 Jetson 上唯一的上层任务调度中心。开发机经 SSH 访问用户私有套接字，一次只能运行一个任务。发布脚本、手动交接和换任务见[任务手册](../missions/README.md)。本页用于安装、检查和排查服务。
 
-## 已验收任务
+## 先读懂状态
 
-标准入口包括 [hover.kmgr](../missions/hover.kmgr)、[landmark.kmgr](../missions/landmark.kmgr) 及 [qr-then-landmark.kmgr](../missions/qr-then-landmark.kmgr)。最新实飞基线已验证自主搜寻、锁定坐标直接降落、两段自动复飞以及超时返航降落。[实飞记录](../logs/261225/vision-flight/README.md) · [视觉适配器接口](../docs/VISION-API.md)。日常发布使用原脚本，现场条件及超时行为见[任务说明](../missions/README.md#已验收入口)。每轮实飞单独开启相机与雷达联录，并核验 ULog。任务调用使用 [.kmgr 命令参考](../docs/API.kmsgh)。
+在开发机运行 `./kamome status`。先看 `state`，再用 `task`、`run` 和 `detail` 确认是哪一次运行、正在等待什么。
+
+| 状态 | 含义与下一步 |
+|---|---|
+| `idle` | 无活动进程。查看 `mission_saved` 判断是否仍有保存的脚本 |
+| `starting` | 等待首条有效更新。15 s 内未收到时服务会停止进程组 |
+| `running` | 已有状态更新。等待 SA、预发送和实际爬升都可能显示此状态，靠 `detail` 区分。连续 3 s 无更新会超时 |
+| `failed` | 查 `error`、最近事件及服务日志。任务失败标记跨重启保留，须先独立确认飞控状态 |
+
+服务默认使用 `bench`，机载覆盖配置在 `~/.config/systemd/user/taskmgr.service.d/profile.conf`。2026 年 12 月 20 日实机曾切至 `flight`。每次操作以本次查询到的 `profile` 为准。[两种配置的区别](../missions/README.md#机载测试配置)
+
+普通任务在没有失败标记时，服务启动和正常完成都会尝试加载已保存脚本。QR-T 每轮只在发布时启动。旧式逐行脚本无法通过解析，需按[现行语法](../missions/README.md#脚本格式)重新发布。
 
 ## 部署
 
-两端按[复建手册](../docs/REBUILD.md)准备相同版本。Jetson 在没有运行任务时执行以下命令。安装脚本会重启服务，且需要能以 `sudo -n` 执行 `loginctl enable-linger`。
+两端按[复建手册](../docs/REBUILD.md)准备相同版本。确认飞控上锁、动力隔离且没有活动任务后，在 Jetson 执行以下命令。安装脚本会重启服务，且需要能以 `sudo -n` 执行 `loginctl enable-linger`。
 
 ```bash
 cd ~/uav
@@ -37,13 +48,12 @@ bash taskmgr/ctl status
 
 确认返回 `idle`。旧编号不能停止新的任务。若出现错误，查看状态中的 `error`、`events`，并在 Jetson 执行 `sudo -n journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -n 50`。
 
-## 其他入口
+## 采集与监看
 
-- `bash taskmgr/ctl web` 建立本机隧道，用浏览器打开 http://127.0.0.1:8765/ 。Ctrl+C 关闭隧道，机载任务继续按原状态运行。
+- `bash taskmgr/ctl web` 建立本机隧道，用浏览器打开 [本机面板](http://127.0.0.1:8765/)。Ctrl+C 关闭隧道，机载任务继续按原状态运行。
 - `TASKMGR_WIFI="$JETSON_WIFI_IP" bash taskmgr/ctl status` 使用事先设置的板端无线地址，沿用 USB 主机密钥校验。
 - `bash taskmgr/ctl start mid360` 需要先完成[雷达接线与配置](../docs/SOFTWARE.md#mid-360-数据采集)。检查点云和 IMU 时间戳持续更新，再按本次 run 值停止。不要同时启动独立驱动。
-
-自检通过只说明任务进程在持续报告状态。[任务脚本](../missions/README.md)通过 CLI 发布，SDK 与 MCP 仍在规划中。
+- `bash taskmgr/ctl start lio` 同时启动雷达和 FAST-LIO2，先完成 [EX3 构建](../Experiment/EX3/README.md)。用 `./kamome watch -lidar` 查看实时地图。关闭浏览器不会停止定位。
 
 ## 整机数据健康
 
@@ -55,12 +65,12 @@ bash taskmgr/ctl status
 
 ## 自动任务状态
 
-运行中的 mission 由板端独占飞控与雷达。QR-T 单次任务只在明确发布后启动，服务重启和完成后均须重新发布。此时 health 返回任务进程报告，不启动独立串口采样。running 只代表进程在更新，需另查 detail 中的等待条件、上锁状态和传感器状态。任务阶段变化写入用户服务日志。用 `./kamome watch` 查看实时状态和最近一轮起降时刻。失败暂停跨服务重启保留，按[双次 SA 恢复](../missions/README.md#任务失败后的遥控恢复)处理。正常任务具备真实爬升能力。已通过[自动起降实机验收](../logs/261210/README.md)。使用前核对[安全条件](../docs/SAFETY.md)。只有确认已上锁并隔离动力后，才可停止任务并执行 `./kamome clear` 撤销下次加载。
+飞行任务独占串口和雷达，`health` 此时复用任务进程的遥测。用 `./kamome watch` 跟踪实时提示。服务内存只保留最近 40 条事件，重启即清空。查看带日期的记录时，在 Jetson 执行以下命令。
 
-任务可选用 `KAMOME_ULOG_DIR` 录制 PX4 ULog。该功能使用飞行进程的既有串口，录制就绪纳入交接前检查。ToF 仅显示和记录。见[联录配置](../docs/SOFTWARE.md#px4-ulog-与传感器联录)。
+```bash
+sudo -n journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service -o short-iso-precise -f
+```
 
-若用户日志为空，Jetson 上可用 `sudo journalctl -b _SYSTEMD_USER_UNIT=taskmgr.service` 查看本次开机记录。该记录无法替代独立飞行数据记录器。
+现场联调还要配置 [ULog 和传感器联录](../docs/SOFTWARE.md#px4-ulog-与传感器联录)。设置 `KAMOME_ULOG_DIR` 后，飞行进程通过原串口接收飞控日志，交接前检查录制是否就绪。服务日志无法替代独立飞行记录。
 
-软件默认 `KAMOME_MISSION_PROFILE=bench`，板端用户服务配置保存在 `~/.config/systemd/user/taskmgr.service.d/profile.conf`。2026-12-20 拆桨复测后已在动力隔离下切至 `flight`。每次操作前检查状态中的 profile，见[机载测试配置](../missions/README.md#机载测试配置)。
-
-已安装[远程连接配置](../setup/remote/README.md)时，开发机默认按同网 Wi-Fi、USB、Tailscale 依次选择可达链路。显式指定 TASKMGR_WIFI 仍可直连给定地址。
+出现故障先按[双次 SA 恢复](../missions/README.md#任务失败后的遥控恢复)核实状态。确认落地上锁、隔离动力后才能停止任务或用 `./kamome clear` 撤销后续加载。切换调试链路时按[SSH 选路](../setup/remote/README.md)核对同一 `run`，无需重新启动。

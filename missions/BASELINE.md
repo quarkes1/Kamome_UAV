@@ -1,25 +1,37 @@
-# Kamome 飞行开发基线
+# 飞行回归基线
 
-**2026-12-25 最新基线**。以二维码接续 T 形地标的成功实飞，以及单独的超时返航实飞，冻结当前导航和视觉降落行为。[验收记录](../logs/261225/vision-flight/README.md)
+## 已通过实飞验收的基础能力
 
-| 能力 | 标准入口 | 当前基线 |
+2026 年 12 月 26 日，项目负责人确认以下能力已通过实飞验收，精度满足当前任务需求。后续任务直接沿用这些实现，视觉搜索、对齐、降落和返航以最近一次二维码接续 T 形地标（QR-T）实飞所用的实现为准。
+
+| 基础能力 | 复用时保留的行为 | 脚本入口 |
 |---|---|---|
-| 基础起降 | [hover.kmgr](hover.kmgr) | 0.8 m 自动起飞、保持 3 s、PX4 降落及落地上锁 |
-| 自主搜寻 | [landmark.kmgr](landmark.kmgr) 或 [qr-then-landmark.kmgr](qr-then-landmark.kmgr) | 默认 4 × 5 × 3 m 隔离网场、近中心起飞、机头沿长边。机体中心限制在 3.4 × 2.4 m，水平净空门限 0.8 m。QR-T 在 1.0 m 双线扫掠，单独 T 形任务沿用 1.45 m |
-| 视觉引导降落 | 同上 | 连续六帧一致后保存场地坐标。接近时允许新帧限幅修正，失标仍按已锁定坐标对齐。到位且净空有效时直接交给 PX4，下降途中不再做视觉复核。QR-T 两段均实飞通过 |
-| 自主返航降落 | [qr-then-landmark.kmgr](qr-then-landmark.kmgr) | 未找到目标累计达到 120 s 时，保高返回整轮最初起飞点，满足净空和到位条件后降落上锁。路径受阻按现有联锁处置 |
-| 自动复飞 | 同上 | 首段正常目标降落上锁后连续停留至少 2 s，一次性自动解锁并开始 T 形搜索。保持首段遥控许可，无需再拨 SA 或 SD |
-| 定位与联录 | Taskmgr `flight` 工作流 | FAST-LIO2 提供水平定位和相对高度，PX4 提供设定点坐标与短时垂速，ToF 用于对照。每轮分别保存相机原始录像、帧表、雷达 MCAP、任务日志与 ULog |
+| 起飞、降落和高度控制 | 按相对起飞高度爬升、变高和定高，交给 PX4 降落后确认落地上锁 | `takeoff`、`altitude_to`、`hold`、`land`、`wait_for_lock` |
+| 四向移动和偏航 | 以起飞点和初始航向为参考，转向后仍使用原场地坐标 | `move_to`、`yaw_to` |
+| 目标主动搜索和视觉引导降落 | 主动扫掠，锁定目标后保存坐标，短时失标仍继续对齐，到位且下方检查通过后交接降落 | `landmark_search`、`qr_then_landmark` |
+| 场地边界判断、主动返航和返回起飞点 | 按场地范围检查目标与航迹。需要返航时保高返回整轮最初起飞点，复飞后仍沿用该水平原点 | 边界检查由搜索控制器执行，主动返航已用于 `qr_then_landmark` |
 
-本页记录实飞验证的任务行为。两段实验作为标准复现脚本保留。可独立组合的签名见 [API.kmsgh](../docs/API.kmsgh)，视觉能力的拆分见[基础指令设计](../docs/VISION-API.md)。
+基础能力的验收与独立 API 的发布分开记录。封装时沿用已验收的控制逻辑，按[全局变更规则](../docs/ARCHITECTURE.md#基础能力的全局变更规则)维护。功能精度已得到现场确认，绝对高度和落点误差的数值仍需独立量测。
 
-QR-T 实飞验证了第二段自行搜索 T。缓存坐标优先直飞 T、扫掠航点耗尽提前返航的证据来自 Gazebo。两次实飞的落点尚未独立尺测。任意新视觉目标的换模接入按[模型契约设计](../docs/VISION-API.md)另行验收。
+## 按任务追溯证据
 
-基础起降和单独 T 形地标任务的历史实飞仍是回归依据。2026-12-24 的 T 形地标实飞使用当时的 0.8 m 复核策略。[历史 T 形验收](../logs/261224/search/success-e450/README.md) · [基础实飞](../logs/261210/README.md)
+下表按 2026 年的实飞日期列出版本差异。具体触发分支以对应日志为准。
+
+| 证据 | 当时验证的行为 | 当前回归要点 |
+|---|---|---|
+| [12 月 20 日基础起降](../logs/261210/README.md) | PX4 估高为主，目标 0.8 m，连续保持 3.02 s | [hover.kmgr](hover.kmgr) 保留同一任务顺序，当前高度反馈改用 FAST-LIO2 |
+| [12 月 22 日四向与正方形](../Experiment/EX5/README.md) | 四向平移、偏航和返程后落地上锁 | 检查偏航前后的航点坐标和返程误差。低凳制动另案记录 |
+| [12 月 24 日单段 T](../logs/261224/search/success-e450/README.md) | 在 1.45 m 搜索，降至约 0.8 m 复核，实际在 0.845 m 交接 | [landmark.kmgr](landmark.kmgr) 保留单段搜索和 60 s 超时策略，现已改为对齐后直接交接 |
+| [12 月 25 日两段及返航](../logs/261225/vision-flight/README.md) | 一轮完成两次目标降落和一次复飞，另一轮于 120.049 s 转返航 | [QR-T](qr-then-landmark.kmgr) 在 1.0 m 双线搜索。各段单独计时，超时均返回整轮最初起飞点 |
+
+视觉任务回归时，按[搜索和交接条件](../Experiment/landmark/search/README.md#轨迹和识别)检查锁定后断帧，再按[两段任务](../Experiment/preEX/QR-T/README.md)检查复飞许可、水平原点和返航。第二段实飞自行搜到 T，缓存直飞和航点不足提前返航只有仿真证据。每轮实飞按[联录说明](../docs/SOFTWARE.md#px4-ulog-与传感器联录)留存数据。
 
 ## 回归
 
+从仓库根目录执行。视觉测试需要 NumPy 和 OpenCV，以下示例从本机临时目录加载额外依赖。第一条命令检查 QR-T 验收清单中的六个文件，不涵盖全部运行环境。
+
 ```bash
+sha256sum -c logs/261225/vision-flight/baseline.sha256
 ./kamome check missions/hover.kmgr
 ./kamome check missions/landmark.kmgr
 ./kamome check missions/qr-then-landmark.kmgr
@@ -29,11 +41,9 @@ PYTHONPATH="$PWD/taskmgr:$PWD/temp/visionlib" \
 ./ptaskmgr --model missions/hover.kmgr
 ```
 
-视觉 Gazebo、锁定后断帧和返航分支命令见 [QR-T 验证说明](../Experiment/preEX/QR-T/README.md)。实机发布流程见[任务脚本](README.md)和[安全说明](../docs/SAFETY.md)。软件默认 `bench`，机载实飞配置为 `flight`。
-
 ## 历史基线校验
 
-提交 `afc3222` 的基础起降实飞完成 0.8 m 起飞、连续定高 3.02 秒及落地上锁。当时由 PX4 相对高度闭环定高。原始摘要保存在 [baseline.sha256](baseline.sha256)。
+用 Git 中的 `afc3222` 读取当时的代码，避免用现行文件核对旧版本。基础起降的原始摘要保存在 [baseline.sha256](baseline.sha256)。
 
 ```bash
 while read -r sum file; do
